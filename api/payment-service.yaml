@@ -1,0 +1,167 @@
+openapi: 3.1.0
+info:
+  title: payment-service
+  version: 1.0.0
+  description: |
+    Simulated payments. Creating a payment verifies the order through order-service
+    (GET /internal/v1/orders/{orderId}); the customer then drives the outcome through the simulate
+    endpoint, which acts as the payment gateway callback. Refunds are triggered by the
+    order.refund-requested event, never by a direct HTTP call.
+    Error codes: VALIDATION_ERROR (400), UNAUTHORIZED (401), FORBIDDEN (403), PAYMENT_NOT_FOUND (404),
+    ORDER_NOT_PAYABLE (409), PAYMENT_AMOUNT_MISMATCH (409), PAYMENT_NOT_PENDING (409),
+    PAYMENT_EXPIRED (409), DOWNSTREAM_UNAVAILABLE (503).
+servers:
+  - url: http://payment-service.ecom-app.svc.cluster.local:8080
+security:
+  - bearerAuth: []
+paths:
+  /api/v1/payments:
+    post:
+      operationId: createPayment
+      summary: Idempotent while a PENDING payment exists for the order; otherwise a new attempt is created
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [orderId]
+              properties:
+                orderId: {type: string, format: uuid}
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PaymentDto'}
+        default: {$ref: 'common.yaml#/components/responses/Problem'}
+  /api/v1/payments/{paymentId}:
+    parameters:
+      - {name: paymentId, in: path, required: true, schema: {type: string, format: uuid}}
+    get:
+      operationId: getPayment
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PaymentDto'}
+        default: {$ref: 'common.yaml#/components/responses/Problem'}
+  /api/v1/payments/order/{orderId}:
+    parameters:
+      - {name: orderId, in: path, required: true, schema: {type: string, format: uuid}}
+    get:
+      operationId: listPaymentsByOrder
+      responses:
+        '200':
+          description: All attempts for the order, newest first
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/PaymentDto'}
+        default: {$ref: 'common.yaml#/components/responses/Problem'}
+  /api/v1/payments/{paymentId}/simulate:
+    parameters:
+      - {name: paymentId, in: path, required: true, schema: {type: string, format: uuid}}
+    post:
+      operationId: simulatePayment
+      summary: Simulated cashier outcome; only PENDING payments can be simulated
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [outcome]
+              properties:
+                outcome: {type: string, enum: [SUCCESS, FAILURE, EXPIRE]}
+                reason: {type: string, maxLength: 200}
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PaymentDto'}
+        default: {$ref: 'common.yaml#/components/responses/Problem'}
+  /api/v1/admin/payments:
+    get:
+      operationId: listPayments
+      parameters:
+        - {$ref: 'common.yaml#/components/parameters/page'}
+        - {$ref: 'common.yaml#/components/parameters/size'}
+        - {name: status, in: query, schema: {type: string, enum: [PENDING, SUCCEEDED, FAILED, EXPIRED]}}
+        - {name: orderId, in: query, schema: {type: string, format: uuid}}
+        - {name: userId, in: query, schema: {type: string, format: uuid}}
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PaymentPage'}
+        default: {$ref: 'common.yaml#/components/responses/Problem'}
+  /api/v1/admin/refunds:
+    get:
+      operationId: listRefunds
+      parameters:
+        - {$ref: 'common.yaml#/components/parameters/page'}
+        - {$ref: 'common.yaml#/components/parameters/size'}
+        - {name: orderId, in: query, schema: {type: string, format: uuid}}
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RefundPage'}
+        default: {$ref: 'common.yaml#/components/responses/Problem'}
+components:
+  securitySchemes:
+    bearerAuth: {type: http, scheme: bearer, bearerFormat: JWT}
+  schemas:
+    PaymentDto:
+      type: object
+      required: [paymentId, orderId, userId, amountCents, currency, method, status, attemptNo, cashierPath, expiresAt, createdAt]
+      properties:
+        paymentId: {type: string, format: uuid}
+        orderId: {type: string, format: uuid}
+        userId: {type: string, format: uuid}
+        amountCents: {type: integer, format: int64}
+        currency: {type: string, example: CNY}
+        method: {type: string, enum: [SIMULATED]}
+        status: {type: string, enum: [PENDING, SUCCEEDED, FAILED, EXPIRED]}
+        attemptNo: {type: integer, minimum: 1}
+        cashierPath: {type: string, example: /pay/6f1c2b3a-4d5e-6f70-8192-a3b4c5d6e7f8, description: storefront route of the simulated cashier}
+        expiresAt: {type: string, format: date-time}
+        completedAt: {type: string, format: date-time, nullable: true}
+        createdAt: {type: string, format: date-time}
+    PaymentPage:
+      allOf:
+        - {$ref: 'common.yaml#/components/schemas/PageMeta'}
+        - type: object
+          required: [items]
+          properties:
+            items:
+              type: array
+              items: {$ref: '#/components/schemas/PaymentDto'}
+    RefundDto:
+      type: object
+      required: [refundId, paymentId, orderId, userId, amountCents, reason, status, createdAt]
+      properties:
+        refundId: {type: string, format: uuid}
+        paymentId: {type: string, format: uuid}
+        orderId: {type: string, format: uuid}
+        userId: {type: string, format: uuid}
+        amountCents: {type: integer, format: int64}
+        reason: {type: string}
+        status: {type: string, enum: [PENDING, SUCCEEDED, FAILED]}
+        createdAt: {type: string, format: date-time}
+        completedAt: {type: string, format: date-time, nullable: true}
+    RefundPage:
+      allOf:
+        - {$ref: 'common.yaml#/components/schemas/PageMeta'}
+        - type: object
+          required: [items]
+          properties:
+            items:
+              type: array
+              items: {$ref: '#/components/schemas/RefundDto'}

@@ -1,0 +1,147 @@
+openapi: 3.1.0
+info:
+  title: inventory-service
+  version: 1.0.0
+  description: |
+    Stock per SKU and order reservations. Reservations are driven by order events; the HTTP API is
+    read-only for customers and write-only for administrators.
+    Error codes: VALIDATION_ERROR (400), INVALID_QUANTITY (400), UNAUTHORIZED (401), FORBIDDEN (403),
+    STOCK_NOT_FOUND (404).
+servers:
+  - url: http://inventory-service.ecom-app.svc.cluster.local:8080
+security:
+  - bearerAuth: []
+paths:
+  /api/v1/inventory/skus/{skuId}:
+    parameters:
+      - {name: skuId, in: path, required: true, schema: {type: string, format: uuid}}
+    get:
+      operationId: getStock
+      security: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/StockDto'}
+        default: {$ref: 'common.yaml#/components/responses/Problem'}
+  /api/v1/inventory/skus:batch:
+    post:
+      operationId: getStocks
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [skuIds]
+              properties:
+                skuIds:
+                  type: array
+                  minItems: 1
+                  maxItems: 200
+                  items: {type: string, format: uuid}
+      responses:
+        '200':
+          description: Stock for the SKUs that exist; unknown SKUs are omitted
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/StockDto'}
+        default: {$ref: 'common.yaml#/components/responses/Problem'}
+  /api/v1/admin/inventory:
+    get:
+      operationId: listStock
+      parameters:
+        - {$ref: 'common.yaml#/components/parameters/page'}
+        - {$ref: 'common.yaml#/components/parameters/size'}
+        - {$ref: 'common.yaml#/components/parameters/sort'}
+        - {name: q, in: query, schema: {type: string}, description: skuId prefix}
+        - {name: lowStockOnly, in: query, schema: {type: boolean, default: false}, description: availableQty <= 5}
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/StockPage'}
+        default: {$ref: 'common.yaml#/components/responses/Problem'}
+  /api/v1/admin/inventory/skus/{skuId}:
+    parameters:
+      - {name: skuId, in: path, required: true, schema: {type: string, format: uuid}}
+    put:
+      operationId: setStock
+      summary: Set the absolute available quantity (reserved quantity is untouched)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [availableQty]
+              properties:
+                availableQty: {type: integer, minimum: 0}
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/StockDto'}
+        default: {$ref: 'common.yaml#/components/responses/Problem'}
+  /api/v1/admin/inventory/reservations:
+    get:
+      operationId: listReservations
+      parameters:
+        - {$ref: 'common.yaml#/components/parameters/page'}
+        - {$ref: 'common.yaml#/components/parameters/size'}
+        - {name: orderId, in: query, schema: {type: string, format: uuid}}
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ReservationPage'}
+        default: {$ref: 'common.yaml#/components/responses/Problem'}
+components:
+  securitySchemes:
+    bearerAuth: {type: http, scheme: bearer, bearerFormat: JWT}
+  schemas:
+    StockDto:
+      type: object
+      required: [skuId, availableQty, reservedQty, inStock, updatedAt]
+      properties:
+        skuId: {type: string, format: uuid}
+        availableQty: {type: integer, minimum: 0}
+        reservedQty: {type: integer, minimum: 0}
+        inStock: {type: boolean}
+        updatedAt: {type: string, format: date-time}
+    StockPage:
+      allOf:
+        - {$ref: 'common.yaml#/components/schemas/PageMeta'}
+        - type: object
+          required: [items]
+          properties:
+            items:
+              type: array
+              items: {$ref: '#/components/schemas/StockDto'}
+    ReservationDto:
+      type: object
+      required: [id, orderId, skuId, quantity, status, createdAt]
+      properties:
+        id: {type: string, format: uuid}
+        orderId: {type: string, format: uuid}
+        skuId: {type: string, format: uuid}
+        quantity: {type: integer, minimum: 1}
+        status: {type: string, enum: [RESERVED, COMMITTED, RELEASED]}
+        createdAt: {type: string, format: date-time}
+        updatedAt: {type: string, format: date-time}
+    ReservationPage:
+      allOf:
+        - {$ref: 'common.yaml#/components/schemas/PageMeta'}
+        - type: object
+          required: [items]
+          properties:
+            items:
+              type: array
+              items: {$ref: '#/components/schemas/ReservationDto'}

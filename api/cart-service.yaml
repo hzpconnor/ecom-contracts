@@ -1,0 +1,104 @@
+openapi: 3.1.0
+info:
+  title: cart-service
+  version: 1.0.0
+  description: |
+    Shopping cart stored in Redis database 0 under ecom:cart:{userId}. Limits: 50 distinct SKUs,
+    99 units per SKU. Prices and stock are never stored here; the BFF enriches the cart.
+    Error codes: VALIDATION_ERROR (400), INVALID_QUANTITY (400), UNAUTHORIZED (401),
+    CART_ITEM_NOT_FOUND (404), CART_LIMIT_EXCEEDED (409).
+servers:
+  - url: http://cart-service.ecom-app.svc.cluster.local:8080
+security:
+  - bearerAuth: []
+paths:
+  /api/v1/cart:
+    get:
+      operationId: getCart
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CartDto'}
+        default: {$ref: 'common.yaml#/components/responses/Problem'}
+    delete:
+      operationId: clearCart
+      responses:
+        '204': {description: No content}
+        default: {$ref: 'common.yaml#/components/responses/Problem'}
+  /api/v1/cart/items:
+    post:
+      operationId: addItem
+      summary: Add a SKU or increase its quantity
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AddItemRequest'}
+      responses:
+        '200':
+          description: Updated cart
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CartDto'}
+        default: {$ref: 'common.yaml#/components/responses/Problem'}
+  /api/v1/cart/items/{skuId}:
+    parameters:
+      - {name: skuId, in: path, required: true, schema: {type: string, format: uuid}}
+    put:
+      operationId: updateItem
+      summary: Set the absolute quantity of a SKU
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/UpdateItemRequest'}
+      responses:
+        '200':
+          description: Updated cart
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CartDto'}
+        default: {$ref: 'common.yaml#/components/responses/Problem'}
+    delete:
+      operationId: removeItem
+      responses:
+        '200':
+          description: Updated cart
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CartDto'}
+        default: {$ref: 'common.yaml#/components/responses/Problem'}
+components:
+  securitySchemes:
+    bearerAuth: {type: http, scheme: bearer, bearerFormat: JWT}
+  schemas:
+    CartItemDto:
+      type: object
+      required: [skuId, quantity, addedAt]
+      properties:
+        skuId: {type: string, format: uuid}
+        quantity: {type: integer, minimum: 1, maximum: 99}
+        addedAt: {type: string, format: date-time}
+    CartDto:
+      type: object
+      required: [items, itemCount]
+      properties:
+        items:
+          type: array
+          maxItems: 50
+          items: {$ref: '#/components/schemas/CartItemDto'}
+        itemCount: {type: integer, description: total units in the cart}
+        updatedAt: {type: string, format: date-time, nullable: true}
+    AddItemRequest:
+      type: object
+      required: [skuId, quantity]
+      properties:
+        skuId: {type: string, format: uuid}
+        quantity: {type: integer, minimum: 1, maximum: 99}
+    UpdateItemRequest:
+      type: object
+      required: [quantity]
+      properties:
+        quantity: {type: integer, minimum: 1, maximum: 99}
