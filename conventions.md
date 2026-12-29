@@ -167,7 +167,7 @@ working reference: copy it.
 | pagination | `PageResponse.of(items, page, size, totalElements)` |
 | current user | `CurrentUser.requiredUserId()`, `CurrentUser.hasRole("admin")` |
 | anonymous endpoints | `ecom.security.anonymous-paths` in `application.yaml`, entries like `GET /api/v1/products` |
-| downstream calls | `@FeignClient(url = "${ecom.clients.<name>.url}")`; token propagation, problem+json error decoding and timeouts come from commons; wrap calls in `@CircuitBreaker` |
+| downstream calls | `@FeignClient(url = "${ecom.clients.<name>.url}")`; token propagation, problem+json error decoding and timeouts come from commons; wrap calls in a Resilience4j circuit breaker through `CircuitBreakerFactory` (the Spring Cloud `@CircuitBreaker` annotation no longer exists in Spring Cloud 2026) |
 | tests | `AbstractInfraIT`, `JwtTestSupport.customer(userId)` and `JwtTestSupport.admin(userId)` |
 
 ### Spring Boot 4 specifics

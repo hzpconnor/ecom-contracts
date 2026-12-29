@@ -29,25 +29,25 @@ Every Kafka message is a JSON object:
 | --- | --- | --- | --- | --- |
 | order.created | ecom.order.events | order-service | inventory-service, cart-service | order persisted as PENDING |
 | order.awaiting-payment | ecom.order.events | order-service | notification-service | inventory reserved |
-| order.paid | ecom.order.events | order-service | inventory-service, promotion-service, shipping-service, notification-service | payment succeeded |
+| order.paid | ecom.order.events | order-service | inventory-service, promotion-service, shipping-service | payment succeeded |
 | order.cancelled | ecom.order.events | order-service | inventory-service, promotion-service, notification-service | cancel, expiry or reservation failure |
 | order.refund-requested | ecom.order.events | order-service | payment-service | admin refund |
 | order.refunded | ecom.order.events | order-service | inventory-service, shipping-service, notification-service | payment refunded |
 | order.completed | ecom.order.events | order-service | notification-service | shipment delivered |
 | inventory.reserved | ecom.inventory.events | inventory-service | order-service | all lines reserved |
-| inventory.reservation-failed | ecom.inventory.events | inventory-service | order-service, notification-service | shortage |
-| inventory.committed | ecom.inventory.events | inventory-service | notification-service | reservations committed |
+| inventory.reservation-failed | ecom.inventory.events | inventory-service | order-service | shortage |
+| inventory.committed | ecom.inventory.events | inventory-service | none | reservations committed |
 | inventory.released | ecom.inventory.events | inventory-service | none | reservations released |
 | inventory.restocked | ecom.inventory.events | inventory-service | none | refund restock |
-| payment.created | ecom.payment.events | payment-service | notification-service | payment created |
+| payment.created | ecom.payment.events | payment-service | none | payment created |
 | payment.succeeded | ecom.payment.events | payment-service | order-service, notification-service | simulated success |
 | payment.failed | ecom.payment.events | payment-service | notification-service | simulated failure |
-| payment.expired | ecom.payment.events | payment-service | notification-service | timeout |
-| payment.refunded | ecom.payment.events | payment-service | order-service, notification-service | refund completed |
-| shipment.created | ecom.shipment.events | shipping-service | notification-service | shipment prepared |
+| payment.expired | ecom.payment.events | payment-service | none | timeout |
+| payment.refunded | ecom.payment.events | payment-service | order-service | refund completed |
+| shipment.created | ecom.shipment.events | shipping-service | none | shipment prepared |
 | shipment.dispatched | ecom.shipment.events | shipping-service | order-service, notification-service | admin dispatch |
 | shipment.delivered | ecom.shipment.events | shipping-service | order-service, notification-service | admin delivery |
-| shipment.cancelled | ecom.shipment.events | shipping-service | notification-service | refund |
+| shipment.cancelled | ecom.shipment.events | shipping-service | none | refund |
 | product.created | ecom.catalog.events | product-service | product-service (search index) | admin create |
 | product.updated | ecom.catalog.events | product-service | product-service (search index) | admin update |
 | product.status-changed | ecom.catalog.events | product-service | product-service (search index) | status change |
@@ -62,6 +62,11 @@ Every Kafka message is a JSON object:
 | user.registered | ecom.user.events | user-service | notification-service | registration |
 
 Consumer group name: `<consumer-service>.<producer-domain>`, for example `inventory-service.order`.
+
+notification-service subscribes to the order, inventory, payment, shipment, promotion and user topics,
+but it creates a notification only for the event types that have a value in
+`api/notification-service.yaml#/components/schemas/NotificationType`; every other event on those topics is
+acknowledged without a notification.
 
 ## Payloads
 
