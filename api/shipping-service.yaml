@@ -1,0 +1,114 @@
+openapi: 3.1.0
+info:
+  title: shipping-service
+  version: 1.0.0
+  description: |
+    Shipments created from order.paid events; dispatch and delivery are administrator actions.
+    Error codes: VALIDATION_ERROR (400), UNAUTHORIZED (401), FORBIDDEN (403), SHIPMENT_NOT_FOUND (404),
+    SHIPMENT_NOT_DISPATCHABLE (409), SHIPMENT_NOT_DELIVERABLE (409).
+servers:
+  - url: http://shipping-service.ecom-app.svc.cluster.local:8080
+security:
+  - bearerAuth: []
+paths:
+  /api/v1/shipments/order/{orderId}:
+    parameters:
+      - {name: orderId, in: path, required: true, schema: {type: string, format: uuid}}
+    get:
+      operationId: getShipmentByOrder
+      summary: Owner or administrator
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ShipmentDto'}
+        default: {$ref: 'common.yaml#/components/responses/Problem'}
+  /api/v1/admin/shipments:
+    get:
+      operationId: listShipments
+      parameters:
+        - {$ref: 'common.yaml#/components/parameters/page'}
+        - {$ref: 'common.yaml#/components/parameters/size'}
+        - {name: status, in: query, schema: {type: string, enum: [PREPARING, DISPATCHED, DELIVERED, CANCELLED]}}
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ShipmentPage'}
+        default: {$ref: 'common.yaml#/components/responses/Problem'}
+  /api/v1/admin/shipments/{shipmentId}/dispatch:
+    parameters:
+      - {name: shipmentId, in: path, required: true, schema: {type: string, format: uuid}}
+    post:
+      operationId: dispatchShipment
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [carrier, trackingNo]
+              properties:
+                carrier: {type: string, minLength: 1, maxLength: 64}
+                trackingNo: {type: string, minLength: 1, maxLength: 64}
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ShipmentDto'}
+        default: {$ref: 'common.yaml#/components/responses/Problem'}
+  /api/v1/admin/shipments/{shipmentId}/deliver:
+    parameters:
+      - {name: shipmentId, in: path, required: true, schema: {type: string, format: uuid}}
+    post:
+      operationId: deliverShipment
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ShipmentDto'}
+        default: {$ref: 'common.yaml#/components/responses/Problem'}
+components:
+  securitySchemes:
+    bearerAuth: {type: http, scheme: bearer, bearerFormat: JWT}
+  schemas:
+    ShipmentItemDto:
+      type: object
+      required: [skuId, productTitle, skuCode, quantity]
+      properties:
+        skuId: {type: string, format: uuid}
+        productTitle: {type: string}
+        skuCode: {type: string}
+        imageUrl: {type: string, nullable: true}
+        quantity: {type: integer, minimum: 1}
+    ShipmentDto:
+      type: object
+      required: [shipmentId, orderId, userId, status, address, items, createdAt]
+      properties:
+        shipmentId: {type: string, format: uuid}
+        orderId: {type: string, format: uuid}
+        userId: {type: string, format: uuid}
+        status: {type: string, enum: [PREPARING, DISPATCHED, DELIVERED, CANCELLED]}
+        carrier: {type: string, nullable: true}
+        trackingNo: {type: string, nullable: true}
+        address: {$ref: 'common.yaml#/components/schemas/Address'}
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/ShipmentItemDto'}
+        dispatchedAt: {type: string, format: date-time, nullable: true}
+        deliveredAt: {type: string, format: date-time, nullable: true}
+        createdAt: {type: string, format: date-time}
+        updatedAt: {type: string, format: date-time}
+    ShipmentPage:
+      allOf:
+        - {$ref: 'common.yaml#/components/schemas/PageMeta'}
+        - type: object
+          required: [items]
+          properties:
+            items:
+              type: array
+              items: {$ref: '#/components/schemas/ShipmentDto'}

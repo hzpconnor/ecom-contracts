@@ -1,0 +1,109 @@
+openapi: 3.1.0
+info:
+  title: notification-service
+  version: 1.0.0
+  description: |
+    In-app notifications plus simulated email and SMS delivery logs, produced from domain events.
+    Error codes: VALIDATION_ERROR (400), UNAUTHORIZED (401), FORBIDDEN (403), NOTIFICATION_NOT_FOUND (404).
+servers:
+  - url: http://notification-service.ecom-app.svc.cluster.local:8080
+security:
+  - bearerAuth: []
+paths:
+  /api/v1/notifications:
+    get:
+      operationId: listMyNotifications
+      parameters:
+        - {$ref: 'common.yaml#/components/parameters/page'}
+        - {$ref: 'common.yaml#/components/parameters/size'}
+        - {name: unreadOnly, in: query, schema: {type: boolean, default: false}}
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NotificationPage'}
+        default: {$ref: 'common.yaml#/components/responses/Problem'}
+  /api/v1/notifications/unread-count:
+    get:
+      operationId: getUnreadCount
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/UnreadCount'}
+        default: {$ref: 'common.yaml#/components/responses/Problem'}
+  /api/v1/notifications/{notificationId}/read:
+    parameters:
+      - {name: notificationId, in: path, required: true, schema: {type: string, format: uuid}}
+    post:
+      operationId: markRead
+      responses:
+        '204': {description: No content}
+        default: {$ref: 'common.yaml#/components/responses/Problem'}
+  /api/v1/notifications:read-all:
+    post:
+      operationId: markAllRead
+      responses:
+        '204': {description: No content}
+        default: {$ref: 'common.yaml#/components/responses/Problem'}
+  /api/v1/admin/notifications:
+    get:
+      operationId: listNotifications
+      parameters:
+        - {$ref: 'common.yaml#/components/parameters/page'}
+        - {$ref: 'common.yaml#/components/parameters/size'}
+        - {name: userId, in: query, schema: {type: string, format: uuid}}
+        - {name: type, in: query, schema: {$ref: '#/components/schemas/NotificationType'}}
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NotificationPage'}
+        default: {$ref: 'common.yaml#/components/responses/Problem'}
+components:
+  securitySchemes:
+    bearerAuth: {type: http, scheme: bearer, bearerFormat: JWT}
+  schemas:
+    NotificationType:
+      type: string
+      enum:
+        - USER_REGISTERED
+        - ORDER_CREATED
+        - ORDER_AWAITING_PAYMENT
+        - PAYMENT_SUCCEEDED
+        - PAYMENT_FAILED
+        - SHIPMENT_DISPATCHED
+        - SHIPMENT_DELIVERED
+        - ORDER_CANCELLED
+        - ORDER_REFUNDED
+        - ORDER_COMPLETED
+        - COUPON_CLAIMED
+    NotificationDto:
+      type: object
+      required: [notificationId, userId, type, title, body, createdAt]
+      properties:
+        notificationId: {type: string, format: uuid}
+        userId: {type: string, format: uuid}
+        type: {$ref: '#/components/schemas/NotificationType'}
+        title: {type: string}
+        body: {type: string}
+        payload: {type: object, additionalProperties: true}
+        readAt: {type: string, format: date-time, nullable: true}
+        createdAt: {type: string, format: date-time}
+    NotificationPage:
+      allOf:
+        - {$ref: 'common.yaml#/components/schemas/PageMeta'}
+        - type: object
+          required: [items]
+          properties:
+            items:
+              type: array
+              items: {$ref: '#/components/schemas/NotificationDto'}
+    UnreadCount:
+      type: object
+      required: [count]
+      properties:
+        count: {type: integer, format: int64, minimum: 0}

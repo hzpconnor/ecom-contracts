@@ -1,0 +1,577 @@
+openapi: 3.1.0
+info:
+  title: shop-bff
+  version: 1.0.0
+  description: |
+    Storefront aggregation layer. Context path /api/shop; public base URL
+    https://shop.xinxi.space/api/shop. It owns the user session: OIDC authorization code flow against
+    the Keycloak client ecom-shop-bff, session stored in Redis database 1, cookie ECOM_SESSION
+    (HttpOnly, Secure, SameSite=Lax, path /). State changing requests require CSRF protection: the
+    BFF issues the readable cookie XSRF-TOKEN and expects the header X-XSRF-TOKEN. Responses are
+    never cached (Cache-Control: no-store). The BFF forwards the user access token to services.
+    Login entry point: GET /oauth2/authorization/keycloak (302 to Keycloak).
+    Callback: GET /login/oauth2/code/keycloak (handled by Spring Security).
+    Error codes: UNAUTHORIZED (401), FORBIDDEN (403), CSRF_INVALID (403), VALIDATION_ERROR (400),
+    CART_EMPTY (400), NOT_FOUND (404), DOWNSTREAM_UNAVAILABLE (503), plus the codes of the
+    downstream services, passed through unchanged.
+servers:
+  - url: http://shop-bff.ecom-app.svc.cluster.local:8080/api/shop
+paths:
+  /auth/me:
+    get:
+      operationId: getSession
+      summary: Always 200; authenticated=false for anonymous visitors
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SessionUser'}
+  /auth/register:
+    post:
+      operationId: register
+      summary: Proxies user-service registration; does not create a session
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: 'user-service.yaml#/components/schemas/RegisterRequest'}
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: {$ref: 'user-service.yaml#/components/schemas/UserProfile'}
+        default: {$ref: 'common.yaml#/components/responses/Problem'}
+  /logout:
+    post:
+      operationId: logout
+      responses:
+        '204': {description: No content}
+        default: {$ref: 'common.yaml#/components/responses/Problem'}
+  /home:
+    get:
+      operationId: getHome
+      summary: Category tree plus the first page of ACTIVE products
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/HomeView'}
+        default: {$ref: 'common.yaml#/components/responses/Problem'}
+  /categories:
+    get:
+      operationId: listCategories
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: 'product-service.yaml#/components/schemas/CategoryNode'}
+        default: {$ref: 'common.yaml#/components/responses/Problem'}
+  /products:
+    get:
+      operationId: listProducts
+      parameters:
+        - {$ref: 'common.yaml#/components/parameters/page'}
+        - {$ref: 'common.yaml#/components/parameters/size'}
+        - {$ref: 'common.yaml#/components/parameters/sort'}
+        - {name: categoryId, in: query, schema: {type: string, format: uuid}}
+        - {name: q, in: query, schema: {type: string, maxLength: 100}}
+      responses:
+        '200':
+          description: Product cards enriched with the price range from pricing-service
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ProductCardPage'}
+        default: {$ref: 'common.yaml#/components/responses/Problem'}
+  /products/{productId}:
+    parameters:
+      - {name: productId, in: path, required: true, schema: {type: string, format: uuid}}
+    get:
+      operationId: getProduct
+      responses:
+        '200':
+          description: Product detail enriched with price and stock per SKU
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ProductDetailView'}
+        default: {$ref: 'common.yaml#/components/responses/Problem'}
+  /cart:
+    get:
+      operationId: getCart
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CartView'}
+        default: {$ref: 'common.yaml#/components/responses/Problem'}
+    delete:
+      operationId: clearCart
+      responses:
+        '204': {description: No content}
+        default: {$ref: 'common.yaml#/components/responses/Problem'}
+  /cart/items:
+    post:
+      operationId: addCartItem
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: 'cart-service.yaml#/components/schemas/AddItemRequest'}
+      responses:
+        '200':
+          description: Updated cart
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CartView'}
+        default: {$ref: 'common.yaml#/components/responses/Problem'}
+  /cart/items/{skuId}:
+    parameters:
+      - {name: skuId, in: path, required: true, schema: {type: string, format: uuid}}
+    put:
+      operationId: updateCartItem
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: 'cart-service.yaml#/components/schemas/UpdateItemRequest'}
+      responses:
+        '200':
+          description: Updated cart
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CartView'}
+        default: {$ref: 'common.yaml#/components/responses/Problem'}
+    delete:
+      operationId: removeCartItem
+      responses:
+        '200':
+          description: Updated cart
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CartView'}
+        default: {$ref: 'common.yaml#/components/responses/Problem'}
+  /checkout:
+    get:
+      operationId: getCheckout
+      parameters:
+        - {name: couponCode, in: query, schema: {type: string, maxLength: 32}}
+      responses:
+        '200':
+          description: Cart with totals, saved addresses and usable coupons
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CheckoutView'}
+        default: {$ref: 'common.yaml#/components/responses/Problem'}
+  /orders:
+    post:
+      operationId: createOrder
+      summary: Creates the order from the current cart
+      parameters:
+        - {$ref: 'common.yaml#/components/parameters/idempotencyKey'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [addressId]
+              properties:
+                addressId: {type: string, format: uuid}
+                couponCode: {type: string, maxLength: 32, nullable: true}
+                remark: {type: string, maxLength: 200, nullable: true}
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OrderDetailView'}
+        default: {$ref: 'common.yaml#/components/responses/Problem'}
+    get:
+      operationId: listMyOrders
+      parameters:
+        - {$ref: 'common.yaml#/components/parameters/page'}
+        - {$ref: 'common.yaml#/components/parameters/size'}
+        - {name: status, in: query, schema: {$ref: 'order-service.yaml#/components/schemas/OrderStatus'}}
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: 'order-service.yaml#/components/schemas/OrderPage'}
+        default: {$ref: 'common.yaml#/components/responses/Problem'}
+  /orders/{orderId}:
+    parameters:
+      - {name: orderId, in: path, required: true, schema: {type: string, format: uuid}}
+    get:
+      operationId: getOrder
+      responses:
+        '200':
+          description: Order with its payment and shipment
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OrderDetailView'}
+        default: {$ref: 'common.yaml#/components/responses/Problem'}
+  /orders/{orderId}/cancel:
+    parameters:
+      - {name: orderId, in: path, required: true, schema: {type: string, format: uuid}}
+    post:
+      operationId: cancelOrder
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason: {type: string, maxLength: 200}
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OrderDetailView'}
+        default: {$ref: 'common.yaml#/components/responses/Problem'}
+  /orders/{orderId}/pay:
+    parameters:
+      - {name: orderId, in: path, required: true, schema: {type: string, format: uuid}}
+    post:
+      operationId: payOrder
+      responses:
+        '201':
+          description: Payment created; open cashierUrl in the storefront
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PaymentView'}
+        default: {$ref: 'common.yaml#/components/responses/Problem'}
+  /payments/{paymentId}:
+    parameters:
+      - {name: paymentId, in: path, required: true, schema: {type: string, format: uuid}}
+    get:
+      operationId: getPayment
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PaymentView'}
+        default: {$ref: 'common.yaml#/components/responses/Problem'}
+  /payments/{paymentId}/simulate:
+    parameters:
+      - {name: paymentId, in: path, required: true, schema: {type: string, format: uuid}}
+    post:
+      operationId: simulatePayment
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [outcome]
+              properties:
+                outcome: {type: string, enum: [SUCCESS, FAILURE, EXPIRE]}
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PaymentView'}
+        default: {$ref: 'common.yaml#/components/responses/Problem'}
+  /account/profile:
+    get:
+      operationId: getProfile
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: 'user-service.yaml#/components/schemas/UserProfile'}
+        default: {$ref: 'common.yaml#/components/responses/Problem'}
+    put:
+      operationId: updateProfile
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: 'user-service.yaml#/components/schemas/UpdateProfileRequest'}
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: 'user-service.yaml#/components/schemas/UserProfile'}
+        default: {$ref: 'common.yaml#/components/responses/Problem'}
+  /account/addresses:
+    get:
+      operationId: listAddresses
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: 'user-service.yaml#/components/schemas/AddressDto'}
+        default: {$ref: 'common.yaml#/components/responses/Problem'}
+    post:
+      operationId: createAddress
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: 'user-service.yaml#/components/schemas/AddressRequest'}
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: {$ref: 'user-service.yaml#/components/schemas/AddressDto'}
+        default: {$ref: 'common.yaml#/components/responses/Problem'}
+  /account/addresses/{addressId}:
+    parameters:
+      - {name: addressId, in: path, required: true, schema: {type: string, format: uuid}}
+    put:
+      operationId: updateAddress
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: 'user-service.yaml#/components/schemas/AddressRequest'}
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: 'user-service.yaml#/components/schemas/AddressDto'}
+        default: {$ref: 'common.yaml#/components/responses/Problem'}
+    delete:
+      operationId: deleteAddress
+      responses:
+        '204': {description: No content}
+        default: {$ref: 'common.yaml#/components/responses/Problem'}
+  /account/addresses/{addressId}/default:
+    parameters:
+      - {name: addressId, in: path, required: true, schema: {type: string, format: uuid}}
+    post:
+      operationId: setDefaultAddress
+      responses:
+        '204': {description: No content}
+        default: {$ref: 'common.yaml#/components/responses/Problem'}
+  /account/coupons:
+    get:
+      operationId: listMyCoupons
+      parameters:
+        - {name: status, in: query, schema: {type: string, enum: [AVAILABLE, RESERVED, REDEEMED, RELEASED, EXPIRED]}}
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: 'promotion-service.yaml#/components/schemas/UserCouponDto'}
+        default: {$ref: 'common.yaml#/components/responses/Problem'}
+  /coupons/claim:
+    post:
+      operationId: claimCoupon
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              properties:
+                code: {type: string, minLength: 1, maxLength: 32}
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: {$ref: 'promotion-service.yaml#/components/schemas/UserCouponDto'}
+        default: {$ref: 'common.yaml#/components/responses/Problem'}
+  /notifications:
+    get:
+      operationId: listNotifications
+      parameters:
+        - {$ref: 'common.yaml#/components/parameters/page'}
+        - {$ref: 'common.yaml#/components/parameters/size'}
+        - {name: unreadOnly, in: query, schema: {type: boolean, default: false}}
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: 'notification-service.yaml#/components/schemas/NotificationPage'}
+        default: {$ref: 'common.yaml#/components/responses/Problem'}
+  /notifications/unread-count:
+    get:
+      operationId: getUnreadCount
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: 'notification-service.yaml#/components/schemas/UnreadCount'}
+        default: {$ref: 'common.yaml#/components/responses/Problem'}
+  /notifications/{notificationId}/read:
+    parameters:
+      - {name: notificationId, in: path, required: true, schema: {type: string, format: uuid}}
+    post:
+      operationId: markNotificationRead
+      responses:
+        '204': {description: No content}
+        default: {$ref: 'common.yaml#/components/responses/Problem'}
+  /notifications:read-all:
+    post:
+      operationId: markAllNotificationsRead
+      responses:
+        '204': {description: No content}
+        default: {$ref: 'common.yaml#/components/responses/Problem'}
+components:
+  schemas:
+    SessionUser:
+      type: object
+      required: [authenticated, roles]
+      properties:
+        authenticated: {type: boolean}
+        userId: {type: string, format: uuid, nullable: true}
+        email: {type: string, format: email, nullable: true}
+        displayName: {type: string, nullable: true}
+        roles:
+          type: array
+          items: {type: string}
+    ProductCard:
+      type: object
+      required: [productId, title, categoryId, categoryName, minPriceCents, maxPriceCents, currency]
+      properties:
+        productId: {type: string, format: uuid}
+        title: {type: string}
+        subtitle: {type: string, nullable: true}
+        categoryId: {type: string, format: uuid}
+        categoryName: {type: string}
+        mainImageUrl: {type: string, nullable: true}
+        minPriceCents: {type: integer, format: int64}
+        maxPriceCents: {type: integer, format: int64}
+        currency: {type: string, example: CNY}
+    ProductCardPage:
+      allOf:
+        - {$ref: 'common.yaml#/components/schemas/PageMeta'}
+        - type: object
+          required: [items]
+          properties:
+            items:
+              type: array
+              items: {$ref: '#/components/schemas/ProductCard'}
+    SkuView:
+      type: object
+      required: [skuId, skuCode, specs, status, priceCents, currency, availableQty, inStock]
+      properties:
+        skuId: {type: string, format: uuid}
+        skuCode: {type: string}
+        specs: {type: object, additionalProperties: {type: string}}
+        status: {type: string, enum: [ACTIVE, DISABLED]}
+        priceCents: {type: integer, format: int64, nullable: true, description: null when pricing-service has no price}
+        currency: {type: string}
+        availableQty: {type: integer, minimum: 0}
+        inStock: {type: boolean}
+    ProductDetailView:
+      type: object
+      required: [productId, title, categoryId, categoryName, images, skus, currency]
+      properties:
+        productId: {type: string, format: uuid}
+        title: {type: string}
+        subtitle: {type: string, nullable: true}
+        description: {type: string, nullable: true}
+        categoryId: {type: string, format: uuid}
+        categoryName: {type: string}
+        images:
+          type: array
+          items: {$ref: 'product-service.yaml#/components/schemas/ProductImageDto'}
+        skus:
+          type: array
+          items: {$ref: '#/components/schemas/SkuView'}
+        minPriceCents: {type: integer, format: int64, nullable: true}
+        maxPriceCents: {type: integer, format: int64, nullable: true}
+        currency: {type: string}
+    CartLineView:
+      type: object
+      required: [skuId, quantity, productId, productTitle, skuCode, unitPriceCents, lineTotalCents, linePayableCents, availableQty, inStock, purchasable]
+      properties:
+        skuId: {type: string, format: uuid}
+        quantity: {type: integer, minimum: 1}
+        productId: {type: string, format: uuid}
+        productTitle: {type: string}
+        skuCode: {type: string}
+        specs: {type: object, additionalProperties: {type: string}}
+        imageUrl: {type: string, nullable: true}
+        unitPriceCents: {type: integer, format: int64, nullable: true}
+        lineTotalCents: {type: integer, format: int64}
+        lineDiscountCents: {type: integer, format: int64}
+        linePayableCents: {type: integer, format: int64}
+        availableQty: {type: integer, minimum: 0}
+        inStock: {type: boolean}
+        purchasable: {type: boolean, description: false when the product or SKU is not ACTIVE or the price is missing}
+    CartView:
+      type: object
+      required: [items, itemCount, subtotalCents, promotionDiscountCents, couponDiscountCents, discountTotalCents, payableCents, currency]
+      properties:
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/CartLineView'}
+        itemCount: {type: integer}
+        subtotalCents: {type: integer, format: int64}
+        promotionDiscountCents: {type: integer, format: int64}
+        couponDiscountCents: {type: integer, format: int64}
+        discountTotalCents: {type: integer, format: int64}
+        payableCents: {type: integer, format: int64}
+        currency: {type: string}
+        appliedPromotion: {$ref: 'promotion-service.yaml#/components/schemas/CalculationResult/properties/appliedPromotion'}
+        appliedCoupon: {$ref: 'promotion-service.yaml#/components/schemas/CalculationResult/properties/appliedCoupon'}
+    CheckoutView:
+      type: object
+      required: [cart, addresses, coupons]
+      properties:
+        cart: {$ref: '#/components/schemas/CartView'}
+        addresses:
+          type: array
+          items: {$ref: 'user-service.yaml#/components/schemas/AddressDto'}
+        defaultAddressId: {type: string, format: uuid, nullable: true}
+        coupons:
+          type: array
+          items: {$ref: 'promotion-service.yaml#/components/schemas/UserCouponDto'}
+    OrderDetailView:
+      allOf:
+        - {$ref: 'order-service.yaml#/components/schemas/OrderDetail'}
+        - type: object
+          required: [payment, shipment]
+          properties:
+            payment:
+              nullable: true
+              allOf:
+                - {$ref: 'payment-service.yaml#/components/schemas/PaymentDto'}
+            shipment:
+              nullable: true
+              allOf:
+                - {$ref: 'shipping-service.yaml#/components/schemas/ShipmentDto'}
+    PaymentView:
+      allOf:
+        - {$ref: 'payment-service.yaml#/components/schemas/PaymentDto'}
+        - type: object
+          required: [cashierUrl]
+          properties:
+            cashierUrl: {type: string, format: uri, example: 'https://shop.xinxi.space/pay/6f1c2b3a-4d5e-6f70-8192-a3b4c5d6e7f8'}
+    HomeView:
+      type: object
+      required: [categories, featuredProducts]
+      properties:
+        categories:
+          type: array
+          items: {$ref: 'product-service.yaml#/components/schemas/CategoryNode'}
+        featuredProducts:
+          type: array
+          items: {$ref: '#/components/schemas/ProductCard'}
