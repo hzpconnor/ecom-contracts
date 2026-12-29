@@ -19,6 +19,9 @@ Applies to every backend service, both BFFs, the gateway and both frontends.
   Everything else under `/api/v1` requires a token.
 - BFFs own the user session (HttpOnly cookie, server side in Redis) and forward the user access
   token to services. Frontends never see a token.
+- Keycloak requires `firstName` and `lastName` in the user profile: user-service sets both from the
+  display name when it creates a user, and the realm `ecom` has the `VERIFY_PROFILE` required action
+  disabled, so a freshly registered user can log in without a profile completion screen.
 - Services validate tokens as OAuth2 resource servers: issuer from `KEYCLOAK_ISSUER_URI`,
   JWKS from the in-cluster `KEYCLOAK_JWKS_URI` (avoids a round trip through the public tunnel).
 
@@ -132,6 +135,10 @@ All configuration comes from environment variables so that manifests stay identi
   (`com.github.codemonstur:embedded-redis`). Spring context tests use `@SpringBootTest` with
   test property overrides for the infrastructure endpoints.
 - Every endpoint has at least one test for the happy path and one for the main error path.
+- Integration tests extend `com.xinxi.ecom.commons.test.AbstractInfraIT`. It starts the infrastructure
+  once per JVM and shares it, so tests must not assume an empty database. Prefer one
+  `@SpringBootTest` class per module and group cases with `@Nested`; two classes with different
+  context configuration create two contexts whose Kafka listeners of the same group would compete.
 - Post-deployment smoke tests live in `ecom-platform/scripts` and run from acrosswall against
   in-cluster ClusterIP addresses.
 
@@ -140,3 +147,47 @@ All configuration comes from environment variables so that manifests stay identi
 - 4 spaces, no tabs, ASCII only source files, English comments, no wildcard imports.
 - Base package `com.xinxi.ecom.<service>` (for example `com.xinxi.ecom.product`).
 - Controllers are thin: validate, delegate to a service class, return DTOs. No entities in responses.
+
+## 11. Platform building blocks
+
+`com.xinxi.ecom:ecom-commons` provides the shared code. A service declares the infrastructure starters
+it uses; the rest comes through auto configuration. `ecom-platform/ecom-service-template` is a
+working reference: copy it.
+
+| Need | Use |
+| --- | --- |
+| publish an event | `OutboxService.enqueue(topic, eventType, aggregateId, payload)` inside the business transaction, plus `OutboxSchema.DDL` in the service migration |
+| consume events | `@KafkaListener` method taking `EventEnvelope<JsonNode>`; call `processedEventStore.tryMarkProcessed(group, event.eventId())` first inside `@Transactional`, then `event.payloadAs(Events.OrderCreated.class)` |
+| event names, topics, payloads | `EventTypes`, `Topics`, `Events` |
+| errors | throw `ApiException.notFound / badRequest / conflict / forbidden / unauthorized / serviceUnavailable`; the handler renders RFC 9457 |
+| pagination | `PageResponse.of(items, page, size, totalElements)` |
+| current user | `CurrentUser.requiredUserId()`, `CurrentUser.hasRole("admin")` |
+| anonymous endpoints | `ecom.security.anonymous-paths` in `application.yaml`, entries like `GET /api/v1/products` |
+| downstream calls | `@FeignClient(url = "${ecom.clients.<name>.url}")`; token propagation, problem+json error decoding and timeouts come from commons; wrap calls in `@CircuitBreaker` |
+| tests | `AbstractInfraIT`, `JwtTestSupport.customer(userId)` and `JwtTestSupport.admin(userId)` |
+
+### Spring Boot 4 specifics
+
+- Integrations are separate modules. A service that uses Flyway adds `spring-boot-starter-flyway`, one
+  that uses Kafka adds `spring-boot-starter-kafka`, and a servlet service adds
+  `spring-boot-starter-webmvc-test` (test scope) for `@WebMvcTest` and `@AutoConfigureMockMvc`.
+- Jackson 3 (`tools.jackson.*`) is the default. Use `tools.jackson.databind.ObjectMapper`; do not use
+  `com.fasterxml.jackson.databind` types in service code.
+- `spring.jackson.serialization.write-dates-as-timestamps` no longer exists; dates are ISO 8601.
+- `management.opentelemetry.resource-attributes` is a map, not a comma separated string.
+- `application.yaml` starts with the shared defaults and puts service settings into a second document:
+
+  ```yaml
+  spring:
+    config:
+      import: classpath:ecom-commons.yaml
+  ---
+  spring:
+    datasource:
+      url: ${DB_URL}
+      username: ${DB_USERNAME}
+      password: ${DB_PASSWORD}
+  ```
+
+  `ecom-commons.yaml` already sets Jackson, JPA, Kafka, virtual threads, actuator, OTLP and
+  `ecom.security`; a service only adds its datasource, Flyway, anonymous paths and client URLs.
