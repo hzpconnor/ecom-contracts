@@ -124,7 +124,7 @@ Shared fragments:
 
 | eventType | payload |
 | --- | --- |
-| product.created, product.updated, product.status-changed | productId, title, subtitle, categoryId, categoryName, status, mainImageKey, skus [{skuId, skuCode, specs, status}], updatedAt |
+| product.created, product.updated, product.status-changed | productId, title, subtitle, categoryId, categoryName, status, mainImageBaseKey, skus [{skuId, skuCode, specs, status}], updatedAt |
 | product.deleted | productId, deletedAt |
 | sku.created, sku.updated | skuId, productId, skuCode, specs, status, updatedAt |
 | category.updated | categoryId, parentId, name, slug, status, sortOrder, updatedAt |
