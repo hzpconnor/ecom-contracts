@@ -25,7 +25,7 @@ All in `ecom-app`, all listening on port 8080, in-cluster DNS `http://<name>.eco
 | shipping-service | ecom-fulfillment | postgres-b / `shipping` | |
 | notification-service | ecom-fulfillment | postgres-b / `notification` | |
 | shop-bff | ecom-storefront | Redis db 1 (sessions) | context path `/api/shop` |
-| admin-bff | ecom-storefront | Redis db 1 (sessions) | context path `/api/admin` |
+| admin-bff | ecom-admin | Redis db 1 (sessions) | context path `/api/admin` |
 
 The gateway `spring-cloud-gateway` stays in `ecom-platform` and replaces the nginx placeholder Pod.
 

@@ -13,7 +13,8 @@ in `CHANGELOG.md` and a note to the other teams.
 | ecom-catalog | catalog and user | user-service, product-service, pricing-service, promotion-service |
 | ecom-trade | trade | cart-service, order-service, inventory-service, payment-service |
 | ecom-fulfillment | fulfillment | shipping-service, notification-service |
-| ecom-storefront | business | shop-bff, admin-bff, web-shop, web-admin |
+| ecom-storefront | business | shop-bff, web-shop |
+| ecom-admin | business | admin-bff, web-admin |
 
 ## Documents
 

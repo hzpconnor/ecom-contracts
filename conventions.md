@@ -116,6 +116,10 @@ All configuration comes from environment variables so that manifests stay identi
   `deployment.environment=functional-verification`.
 - The collector already exports metrics to Prometheus (`:8889`), traces to Tempo and logs to Loki;
   services do not expose a Prometheus endpoint.
+- Verified in the cluster: metrics and traces reach the collector. Application logs are NOT shipped to
+  Loki yet: `ecom-commons` installs the OpenTelemetry logback appender, but the Spring Boot 4.2 OTLP
+  log exporter does not activate, so the collector receives no log records. Until this is fixed, read
+  application logs with `kubectl logs`; do not assume they are queryable in Loki.
 
 ## 8. Build and delivery
 
