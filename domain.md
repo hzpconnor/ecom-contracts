@@ -12,9 +12,10 @@ Services own their schema; the fields below are the contract. `id` is a UUID unl
 ### product-service (database `product`)
 
 - `categories`: id, parentId (nullable), name, slug, sortOrder, status (ACTIVE, HIDDEN), createdAt, updatedAt
-- `products`: id, title, subtitle, description, categoryId, status (DRAFT, ACTIVE, OFFLINE), mainImageKey, createdAt, updatedAt
+- `products`: id, title, subtitle, description, categoryId, status (DRAFT, ACTIVE, OFFLINE), mainImageBaseKey (nullable, `p/{sha256}`), createdAt, updatedAt
 - `skus`: id, productId, skuCode (unique), specs (JSON object, for example `{"color":"black","storage":"256G"}`), status (ACTIVE, DISABLED), createdAt, updatedAt
-- `product_images`: id, productId, skuId (nullable), role (MAIN, GALLERY), objectKey, contentType, width, height, sizeBytes, sortOrder, createdAt
+- `product_images`: id, productId, skuId (nullable), role (MAIN, GALLERY), baseKey (`p/{sha256}`), originalExt (jpg, png or webp), contentType, width, height, sizeBytes, sortOrder, createdAt
+  - object keys are `p/{sha256}/orig.{originalExt}`, `p/{sha256}/list.jpg` (max 800 px) and `p/{sha256}/thumb.jpg` (max 200 px); public URLs are `/media/{key}`
 
 ### pricing-service (database `pricing`)
 

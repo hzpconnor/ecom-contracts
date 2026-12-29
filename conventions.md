@@ -11,6 +11,12 @@ Applies to every backend service, both BFFs, the gateway and both frontends.
   - `/api/v1/**` requires a valid Bearer access token.
   - `/api/v1/admin/**` additionally requires `ROLE_admin`.
   - `/internal/v1/**` is unauthenticated, cluster-internal only and is never routed by the gateway.
+- Anonymous read-only endpoints (no token) are allowed for catalogue browsing because the storefront
+  is public: `GET /api/v1/categories`, `GET /api/v1/products`, `GET /api/v1/products/{productId}`,
+  `POST /api/v1/products/summaries`, `GET /api/v1/prices/skus/{skuId}`,
+  `POST /api/v1/prices/skus:batch`, `GET /api/v1/inventory/skus/{skuId}`,
+  `POST /api/v1/inventory/skus:batch` and `POST /api/v1/users` (registration).
+  Everything else under `/api/v1` requires a token.
 - BFFs own the user session (HttpOnly cookie, server side in Redis) and forward the user access
   token to services. Frontends never see a token.
 - Services validate tokens as OAuth2 resource servers: issuer from `KEYCLOAK_ISSUER_URI`,

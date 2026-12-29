@@ -1,0 +1,70 @@
+openapi: 3.1.0
+info:
+  title: ecom common
+  version: 1.0.0
+  description: Shared parameters, responses and schemas referenced by every service document.
+components:
+  responses:
+    Problem:
+      description: RFC 9457 problem details
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+  parameters:
+    page:
+      name: page
+      in: query
+      schema: {type: integer, minimum: 0, default: 0}
+    size:
+      name: size
+      in: query
+      schema: {type: integer, minimum: 1, maximum: 100, default: 20}
+    sort:
+      name: sort
+      in: query
+      schema: {type: string}
+      description: field,asc or field,desc
+    idempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema: {type: string, format: uuid}
+  schemas:
+    Problem:
+      type: object
+      required: [type, title, status, code]
+      properties:
+        type: {type: string, format: uri}
+        title: {type: string}
+        status: {type: integer}
+        detail: {type: string}
+        instance: {type: string}
+        code: {type: string}
+        traceId: {type: string}
+        errors:
+          type: array
+          items:
+            type: object
+            properties:
+              field: {type: string}
+              message: {type: string}
+    Address:
+      type: object
+      required: [recipientName, phone, province, city, district, detail]
+      properties:
+        recipientName: {type: string, maxLength: 64}
+        phone: {type: string, maxLength: 32}
+        province: {type: string, maxLength: 64}
+        city: {type: string, maxLength: 64}
+        district: {type: string, maxLength: 64}
+        detail: {type: string, maxLength: 255}
+        postalCode: {type: string, maxLength: 16}
+    PageMeta:
+      type: object
+      required: [page, size, totalElements, totalPages]
+      properties:
+        page: {type: integer}
+        size: {type: integer}
+        totalElements: {type: integer, format: int64}
+        totalPages: {type: integer}

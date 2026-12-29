@@ -1,0 +1,142 @@
+openapi: 3.1.0
+info:
+  title: pricing-service
+  version: 1.0.0
+  description: |
+    Current price per SKU plus price history. Prices are integer minor units.
+    Error codes: VALIDATION_ERROR (400), UNAUTHORIZED (401), FORBIDDEN (403), PRICE_NOT_FOUND (404),
+    INVALID_PRICE (400).
+servers:
+  - url: http://pricing-service.ecom-app.svc.cluster.local:8080
+security:
+  - bearerAuth: []
+paths:
+  /api/v1/prices/skus/{skuId}:
+    parameters:
+      - {name: skuId, in: path, required: true, schema: {type: string, format: uuid}}
+    get:
+      operationId: getPrice
+      security: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PriceDto'}
+        default: {$ref: 'common.yaml#/components/responses/Problem'}
+  /api/v1/prices/skus:batch:
+    post:
+      operationId: getPrices
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [skuIds]
+              properties:
+                skuIds:
+                  type: array
+                  minItems: 1
+                  maxItems: 200
+                  items: {type: string, format: uuid}
+      responses:
+        '200':
+          description: Prices for the SKUs that have one; SKUs without a price are omitted
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/PriceDto'}
+        default: {$ref: 'common.yaml#/components/responses/Problem'}
+  /api/v1/admin/prices:
+    get:
+      operationId: listPrices
+      parameters:
+        - {$ref: 'common.yaml#/components/parameters/page'}
+        - {$ref: 'common.yaml#/components/parameters/size'}
+        - {$ref: 'common.yaml#/components/parameters/sort'}
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PricePage'}
+        default: {$ref: 'common.yaml#/components/responses/Problem'}
+  /api/v1/admin/prices/skus/{skuId}:
+    parameters:
+      - {name: skuId, in: path, required: true, schema: {type: string, format: uuid}}
+    put:
+      operationId: setPrice
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [priceCents]
+              properties:
+                priceCents: {type: integer, format: int64, minimum: 0}
+                currency: {type: string, default: CNY}
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PriceDto'}
+        default: {$ref: 'common.yaml#/components/responses/Problem'}
+  /api/v1/admin/prices/skus/{skuId}/history:
+    parameters:
+      - {name: skuId, in: path, required: true, schema: {type: string, format: uuid}}
+      - {$ref: 'common.yaml#/components/parameters/page'}
+      - {$ref: 'common.yaml#/components/parameters/size'}
+    get:
+      operationId: listPriceHistory
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PriceHistoryPage'}
+        default: {$ref: 'common.yaml#/components/responses/Problem'}
+components:
+  securitySchemes:
+    bearerAuth: {type: http, scheme: bearer, bearerFormat: JWT}
+  schemas:
+    PriceDto:
+      type: object
+      required: [skuId, priceCents, currency, updatedAt]
+      properties:
+        skuId: {type: string, format: uuid}
+        priceCents: {type: integer, format: int64, minimum: 0}
+        currency: {type: string, example: CNY}
+        updatedAt: {type: string, format: date-time}
+    PricePage:
+      allOf:
+        - {$ref: 'common.yaml#/components/schemas/PageMeta'}
+        - type: object
+          required: [items]
+          properties:
+            items:
+              type: array
+              items: {$ref: '#/components/schemas/PriceDto'}
+    PriceHistoryEntry:
+      type: object
+      required: [id, skuId, priceCents, currency, effectiveAt]
+      properties:
+        id: {type: string, format: uuid}
+        skuId: {type: string, format: uuid}
+        priceCents: {type: integer, format: int64}
+        currency: {type: string}
+        changedBy: {type: string, nullable: true}
+        effectiveAt: {type: string, format: date-time}
+    PriceHistoryPage:
+      allOf:
+        - {$ref: 'common.yaml#/components/schemas/PageMeta'}
+        - type: object
+          required: [items]
+          properties:
+            items:
+              type: array
+              items: {$ref: '#/components/schemas/PriceHistoryEntry'}

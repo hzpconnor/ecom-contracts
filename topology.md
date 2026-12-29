@@ -75,7 +75,7 @@ One topic per producing domain, 1 partition, replication factor 1, message key =
 | `ecom.payment.events` | payment-service | `order-service.payment`, `notification-service.payment` |
 | `ecom.shipment.events` | shipping-service | `order-service.shipment`, `notification-service.shipment` |
 | `ecom.catalog.events` | product-service | `product-service.catalog` (search index), `inventory-service.catalog` |
-| `ecom.pricing.events` | pricing-service | `product-service.pricing` (search index) |
+| `ecom.pricing.events` | pricing-service | none |
 | `ecom.promotion.events` | promotion-service | `notification-service.promotion` |
 | `ecom.user.events` | user-service | `notification-service.user` |
 
@@ -92,8 +92,9 @@ Redis runs with `maxmemory 128Mi` and `noeviction`; cart and session data must s
 
 ## Elasticsearch
 
-Index `ecom-products`, owned by product-service, refreshed from `ecom.catalog.events` and
-`ecom.pricing.events`. Accessed over plain HTTP (`RestClient`), no Spring Data Elasticsearch.
+Index `ecom-products`, owned by product-service, refreshed from `ecom.catalog.events`. It holds
+searchable text and filter fields only, never prices; the BFF enriches results with pricing-service.
+Accessed over plain HTTP (`RestClient`), no Spring Data Elasticsearch.
 
 ## SeaweedFS buckets
 

@@ -1,0 +1,447 @@
+openapi: 3.1.0
+info:
+  title: product-service
+  version: 1.0.0
+  description: |
+    Categories, products (SPU), SKUs and product images. Owns the Elasticsearch index ecom-products
+    (searchable text and filters only, no prices) and writes images to the SeaweedFS images bucket.
+    Image object keys are p/{sha256}/orig.{ext}, p/{sha256}/list.jpg and p/{sha256}/thumb.jpg;
+    public URLs are /media/{key}.
+    Error codes: VALIDATION_ERROR (400), UNAUTHORIZED (401), FORBIDDEN (403), PRODUCT_NOT_FOUND (404),
+    SKU_NOT_FOUND (404), CATEGORY_NOT_FOUND (404), IMAGE_NOT_FOUND (404), INVALID_IMAGE (400),
+    IMAGE_TOO_LARGE (413), DUPLICATE_SKU_CODE (409), CATEGORY_NOT_EMPTY (409),
+    PRODUCT_NOT_DELETABLE (409), PRODUCT_NOT_ACTIVATABLE (409), SEARCH_UNAVAILABLE (503),
+    STORAGE_UNAVAILABLE (503).
+servers:
+  - url: http://product-service.ecom-app.svc.cluster.local:8080
+security:
+  - bearerAuth: []
+paths:
+  /api/v1/categories:
+    get:
+      operationId: listCategories
+      summary: Category tree, ACTIVE categories only
+      security: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/CategoryNode'}
+        default: {$ref: 'common.yaml#/components/responses/Problem'}
+  /api/v1/products:
+    get:
+      operationId: listProducts
+      summary: Public listing of ACTIVE products; q searches the Elasticsearch index
+      security: []
+      parameters:
+        - {$ref: 'common.yaml#/components/parameters/page'}
+        - {$ref: 'common.yaml#/components/parameters/size'}
+        - {$ref: 'common.yaml#/components/parameters/sort'}
+        - {name: categoryId, in: query, schema: {type: string, format: uuid}}
+        - {name: q, in: query, schema: {type: string, maxLength: 100}}
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ProductPage'}
+        default: {$ref: 'common.yaml#/components/responses/Problem'}
+  /api/v1/products/{productId}:
+    parameters:
+      - {name: productId, in: path, required: true, schema: {type: string, format: uuid}}
+    get:
+      operationId: getProduct
+      security: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ProductDetail'}
+        default: {$ref: 'common.yaml#/components/responses/Problem'}
+  /api/v1/products/summaries:
+    post:
+      operationId: getSkuSummaries
+      summary: SKU summaries for cart, checkout and order snapshots
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [skuIds]
+              properties:
+                skuIds:
+                  type: array
+                  minItems: 1
+                  maxItems: 200
+                  items: {type: string, format: uuid}
+      responses:
+        '200':
+          description: Summaries for the SKUs that exist; unknown SKUs are omitted
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/SkuSummary'}
+        default: {$ref: 'common.yaml#/components/responses/Problem'}
+  /api/v1/admin/products:
+    get:
+      operationId: listProductsAdmin
+      parameters:
+        - {$ref: 'common.yaml#/components/parameters/page'}
+        - {$ref: 'common.yaml#/components/parameters/size'}
+        - {$ref: 'common.yaml#/components/parameters/sort'}
+        - {name: status, in: query, schema: {type: string, enum: [DRAFT, ACTIVE, OFFLINE]}}
+        - {name: categoryId, in: query, schema: {type: string, format: uuid}}
+        - {name: q, in: query, schema: {type: string, maxLength: 100}}
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ProductPage'}
+        default: {$ref: 'common.yaml#/components/responses/Problem'}
+    post:
+      operationId: createProduct
+      summary: Create a DRAFT product with its SKUs
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CreateProductRequest'}
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ProductDetail'}
+        default: {$ref: 'common.yaml#/components/responses/Problem'}
+  /api/v1/admin/products/{productId}:
+    parameters:
+      - {name: productId, in: path, required: true, schema: {type: string, format: uuid}}
+    get:
+      operationId: getProductAdmin
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ProductDetail'}
+        default: {$ref: 'common.yaml#/components/responses/Problem'}
+    put:
+      operationId: updateProduct
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/UpdateProductRequest'}
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ProductDetail'}
+        default: {$ref: 'common.yaml#/components/responses/Problem'}
+    delete:
+      operationId: deleteProduct
+      summary: Only DRAFT products can be deleted
+      responses:
+        '204': {description: No content}
+        default: {$ref: 'common.yaml#/components/responses/Problem'}
+  /api/v1/admin/products/{productId}/status:
+    parameters:
+      - {name: productId, in: path, required: true, schema: {type: string, format: uuid}}
+    patch:
+      operationId: updateProductStatus
+      summary: ACTIVE requires at least one ACTIVE SKU
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status: {type: string, enum: [DRAFT, ACTIVE, OFFLINE]}
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ProductDetail'}
+        default: {$ref: 'common.yaml#/components/responses/Problem'}
+  /api/v1/admin/products/{productId}/skus:
+    parameters:
+      - {name: productId, in: path, required: true, schema: {type: string, format: uuid}}
+    post:
+      operationId: createSku
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CreateSkuRequest'}
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SkuDto'}
+        default: {$ref: 'common.yaml#/components/responses/Problem'}
+  /api/v1/admin/skus/{skuId}:
+    parameters:
+      - {name: skuId, in: path, required: true, schema: {type: string, format: uuid}}
+    put:
+      operationId: updateSku
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/UpdateSkuRequest'}
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SkuDto'}
+        default: {$ref: 'common.yaml#/components/responses/Problem'}
+  /api/v1/admin/products/{productId}/images:
+    parameters:
+      - {name: productId, in: path, required: true, schema: {type: string, format: uuid}}
+    post:
+      operationId: uploadProductImages
+      summary: Upload up to 10 images (jpg, png, webp; 5 MiB each)
+      description: |
+        Validates type and size, re-encodes to strip EXIF, writes orig, list (max 800 px) and
+        thumb (max 200 px) variants to the images bucket, and stores the metadata.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [files]
+              properties:
+                files:
+                  type: array
+                  maxItems: 10
+                  items: {type: string, format: binary}
+                role: {type: string, enum: [MAIN, GALLERY], default: GALLERY}
+                skuId: {type: string, format: uuid}
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/ProductImageDto'}
+        default: {$ref: 'common.yaml#/components/responses/Problem'}
+  /api/v1/admin/product-images/{imageId}:
+    parameters:
+      - {name: imageId, in: path, required: true, schema: {type: string, format: uuid}}
+    delete:
+      operationId: deleteProductImage
+      responses:
+        '204': {description: No content}
+        default: {$ref: 'common.yaml#/components/responses/Problem'}
+  /api/v1/admin/categories:
+    post:
+      operationId: createCategory
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CategoryRequest'}
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CategoryDto'}
+        default: {$ref: 'common.yaml#/components/responses/Problem'}
+  /api/v1/admin/categories/{categoryId}:
+    parameters:
+      - {name: categoryId, in: path, required: true, schema: {type: string, format: uuid}}
+    put:
+      operationId: updateCategory
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CategoryRequest'}
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CategoryDto'}
+        default: {$ref: 'common.yaml#/components/responses/Problem'}
+    delete:
+      operationId: deleteCategory
+      summary: Fails with CATEGORY_NOT_EMPTY when the category still has products
+      responses:
+        '204': {description: No content}
+        default: {$ref: 'common.yaml#/components/responses/Problem'}
+components:
+  securitySchemes:
+    bearerAuth: {type: http, scheme: bearer, bearerFormat: JWT}
+  schemas:
+    Specs:
+      type: object
+      additionalProperties: {type: string}
+      example: {color: black, storage: 256G}
+    CategoryRequest:
+      type: object
+      required: [name, slug]
+      properties:
+        name: {type: string, minLength: 1, maxLength: 64}
+        slug: {type: string, minLength: 1, maxLength: 64, pattern: '^[a-z0-9-]+$'}
+        parentId: {type: string, format: uuid, nullable: true}
+        sortOrder: {type: integer, default: 0}
+        status: {type: string, enum: [ACTIVE, HIDDEN], default: ACTIVE}
+    CategoryDto:
+      type: object
+      required: [id, name, slug, sortOrder, status, createdAt]
+      properties:
+        id: {type: string, format: uuid}
+        parentId: {type: string, format: uuid, nullable: true}
+        name: {type: string}
+        slug: {type: string}
+        sortOrder: {type: integer}
+        status: {type: string, enum: [ACTIVE, HIDDEN]}
+        createdAt: {type: string, format: date-time}
+        updatedAt: {type: string, format: date-time}
+    CategoryNode:
+      type: object
+      required: [id, name, slug, sortOrder, children]
+      properties:
+        id: {type: string, format: uuid}
+        name: {type: string}
+        slug: {type: string}
+        sortOrder: {type: integer}
+        children:
+          type: array
+          items: {$ref: '#/components/schemas/CategoryNode'}
+    ProductSummary:
+      type: object
+      required: [productId, title, categoryId, categoryName, status, createdAt]
+      properties:
+        productId: {type: string, format: uuid}
+        title: {type: string}
+        subtitle: {type: string, nullable: true}
+        categoryId: {type: string, format: uuid}
+        categoryName: {type: string}
+        mainImageUrl: {type: string, nullable: true, example: /media/p/9f86d0.../list.jpg}
+        status: {type: string, enum: [DRAFT, ACTIVE, OFFLINE]}
+        createdAt: {type: string, format: date-time}
+    ProductPage:
+      allOf:
+        - {$ref: 'common.yaml#/components/schemas/PageMeta'}
+        - type: object
+          required: [items]
+          properties:
+            items:
+              type: array
+              items: {$ref: '#/components/schemas/ProductSummary'}
+    SkuDto:
+      type: object
+      required: [skuId, productId, skuCode, specs, status, createdAt]
+      properties:
+        skuId: {type: string, format: uuid}
+        productId: {type: string, format: uuid}
+        skuCode: {type: string}
+        specs: {$ref: '#/components/schemas/Specs'}
+        status: {type: string, enum: [ACTIVE, DISABLED]}
+        createdAt: {type: string, format: date-time}
+        updatedAt: {type: string, format: date-time}
+    ProductImageDto:
+      type: object
+      required: [imageId, productId, role, url, thumbnailUrl, originalUrl, contentType, sortOrder]
+      properties:
+        imageId: {type: string, format: uuid}
+        productId: {type: string, format: uuid}
+        skuId: {type: string, format: uuid, nullable: true}
+        role: {type: string, enum: [MAIN, GALLERY]}
+        url: {type: string, description: list variant, max 800 px}
+        thumbnailUrl: {type: string, description: thumb variant, max 200 px}
+        originalUrl: {type: string, description: original variant}
+        contentType: {type: string}
+        width: {type: integer}
+        height: {type: integer}
+        sizeBytes: {type: integer, format: int64}
+        sortOrder: {type: integer}
+    ProductDetail:
+      type: object
+      required: [productId, title, categoryId, categoryName, status, images, skus, createdAt, updatedAt]
+      properties:
+        productId: {type: string, format: uuid}
+        title: {type: string}
+        subtitle: {type: string, nullable: true}
+        description: {type: string, nullable: true}
+        categoryId: {type: string, format: uuid}
+        categoryName: {type: string}
+        status: {type: string, enum: [DRAFT, ACTIVE, OFFLINE]}
+        images:
+          type: array
+          items: {$ref: '#/components/schemas/ProductImageDto'}
+        skus:
+          type: array
+          items: {$ref: '#/components/schemas/SkuDto'}
+        createdAt: {type: string, format: date-time}
+        updatedAt: {type: string, format: date-time}
+    CreateProductRequest:
+      type: object
+      required: [title, categoryId, skus]
+      properties:
+        title: {type: string, minLength: 1, maxLength: 200}
+        subtitle: {type: string, maxLength: 300}
+        description: {type: string, maxLength: 5000}
+        categoryId: {type: string, format: uuid}
+        skus:
+          type: array
+          minItems: 1
+          maxItems: 50
+          items:
+            type: object
+            required: [skuCode, specs]
+            properties:
+              skuCode: {type: string, minLength: 1, maxLength: 64}
+              specs: {$ref: '#/components/schemas/Specs'}
+    UpdateProductRequest:
+      type: object
+      required: [title, categoryId]
+      properties:
+        title: {type: string, minLength: 1, maxLength: 200}
+        subtitle: {type: string, maxLength: 300}
+        description: {type: string, maxLength: 5000}
+        categoryId: {type: string, format: uuid}
+    CreateSkuRequest:
+      type: object
+      required: [skuCode, specs]
+      properties:
+        skuCode: {type: string, minLength: 1, maxLength: 64}
+        specs: {$ref: '#/components/schemas/Specs'}
+    UpdateSkuRequest:
+      type: object
+      required: [skuCode, specs, status]
+      properties:
+        skuCode: {type: string, minLength: 1, maxLength: 64}
+        specs: {$ref: '#/components/schemas/Specs'}
+        status: {type: string, enum: [ACTIVE, DISABLED]}
+    SkuSummary:
+      type: object
+      required: [skuId, productId, productTitle, skuCode, specs, productStatus, skuStatus]
+      properties:
+        skuId: {type: string, format: uuid}
+        productId: {type: string, format: uuid}
+        productTitle: {type: string}
+        skuCode: {type: string}
+        specs: {$ref: '#/components/schemas/Specs'}
+        imageUrl: {type: string, nullable: true}
+        productStatus: {type: string, enum: [DRAFT, ACTIVE, OFFLINE]}
+        skuStatus: {type: string, enum: [ACTIVE, DISABLED]}

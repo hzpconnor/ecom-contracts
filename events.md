@@ -55,7 +55,7 @@ Every Kafka message is a JSON object:
 | sku.created | ecom.catalog.events | product-service | inventory-service, product-service (search index) | SKU added |
 | sku.updated | ecom.catalog.events | product-service | product-service (search index) | SKU changed |
 | category.updated | ecom.catalog.events | product-service | product-service (search index) | category changed |
-| price.changed | ecom.pricing.events | pricing-service | product-service (search index) | price set |
+| price.changed | ecom.pricing.events | pricing-service | none | price set |
 | coupon.claimed | ecom.promotion.events | promotion-service | notification-service | coupon claimed |
 | coupon.redeemed | ecom.promotion.events | promotion-service | none | order paid |
 | coupon.released | ecom.promotion.events | promotion-service | none | order cancelled |
