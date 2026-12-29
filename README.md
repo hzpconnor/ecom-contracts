@@ -24,6 +24,7 @@ in `CHANGELOG.md` and a note to the other teams.
 | topology.md | namespaces, DNS names, ports, databases, topics, keys, secrets, resources, ingress |
 | domain.md | entities, state machines, flows, business rules |
 | events.md | event envelope and the full event catalogue |
+| demo-data.md | fixed identifiers of the seeded demo catalogue, prices, stock and promotions |
 | api/*.yaml | OpenAPI 3.1 per service and per BFF |
 
 ## Environment
