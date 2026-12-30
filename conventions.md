@@ -71,10 +71,12 @@ Applies to every backend service, both BFFs, the gateway and both frontends.
   `ecom.clients.<name>.url`. No service registry and no client side load balancing: the URL is a
   Kubernetes DNS name that the JVM resolves.
 - Propagate the caller `Authorization` header.
-- Every Feign call is wrapped in a Resilience4j circuit breaker, through `CircuitBreakerFactory` or
-  through the Resilience4j `@CircuitBreaker` annotation with a fallback. A transport failure, a
-  downstream 5xx or an open circuit surfaces as `503` with code `DOWNSTREAM_UNAVAILABLE`; a 4xx
-  problem answer of the downstream service keeps its own status and code.
+- Every Feign call is wrapped in a Resilience4j circuit breaker: through `CircuitBreakerFactory`
+  (shop-bff, notification-service), through the Resilience4j `@CircuitBreaker` annotation with a
+  fallback (order-service, payment-service) or through a `CircuitBreakerRegistry` of its own
+  (admin-bff). A transport failure, a downstream 5xx or an open circuit surfaces as `503` with code
+  `DOWNSTREAM_UNAVAILABLE`; a 4xx problem answer of the downstream service keeps its own status and
+  code, and the BFFs do not count it as a breaker failure.
 - A service never reads or writes another service database.
 
 ## 4. Events
@@ -188,7 +190,7 @@ working reference: copy it.
 | pagination | `PageResponse.of(items, page, size, totalElements)` |
 | current user | `CurrentUser.requiredUserId()`, `CurrentUser.hasRole("admin")` |
 | anonymous endpoints | `ecom.security.anonymous-paths` in `application.yaml`, entries like `GET /api/v1/products` |
-| downstream calls | `@FeignClient(url = "${ecom.clients.<name>.url}")`; token propagation, problem+json error decoding and timeouts come from commons; wrap every call in a Resilience4j circuit breaker, through `CircuitBreakerFactory` or through the Resilience4j `@CircuitBreaker` annotation with a fallback (the Spring Cloud `@CircuitBreaker` annotation no longer exists in Spring Cloud 2026) |
+| downstream calls | `@FeignClient(url = "${ecom.clients.<name>.url}")`; token propagation, problem+json error decoding and timeouts come from commons; wrap every call in a Resilience4j circuit breaker, through `CircuitBreakerFactory`, through the Resilience4j `@CircuitBreaker` annotation with a fallback or through a `CircuitBreakerRegistry` of its own (the Spring Cloud `@CircuitBreaker` annotation no longer exists in Spring Cloud 2026) |
 | tests | `AbstractInfraIT`, `JwtTestSupport.customer(userId)` and `JwtTestSupport.admin(userId)` |
 
 ### Spring Boot 4 specifics
