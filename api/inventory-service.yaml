@@ -4,9 +4,10 @@ info:
   version: 1.0.0
   description: |
     Stock per SKU and order reservations. Reservations are driven by order events; the HTTP API is
-    read-only for customers and write-only for administrators.
-    Error codes: VALIDATION_ERROR (400), INVALID_QUANTITY (400), UNAUTHORIZED (401), FORBIDDEN (403),
-    STOCK_NOT_FOUND (404).
+    read-only for customers, while administrators list stock and reservations and set the available
+    quantity.
+    Error codes: VALIDATION_ERROR (400), MALFORMED_REQUEST (400), UNAUTHORIZED (401), FORBIDDEN (403),
+    STOCK_NOT_FOUND (404), NOT_FOUND (404), INTERNAL_ERROR (500).
 servers:
   - url: http://inventory-service.ecom-app.svc.cluster.local:8080
 security:
@@ -57,7 +58,7 @@ paths:
       parameters:
         - {$ref: 'common.yaml#/components/parameters/page'}
         - {$ref: 'common.yaml#/components/parameters/size'}
-        - {$ref: 'common.yaml#/components/parameters/sort'}
+        - {name: sort, in: query, schema: {type: string}, description: "field,asc or field,desc; sortable fields: skuId, availableQty, reservedQty, updatedAt"}
         - {name: q, in: query, schema: {type: string}, description: skuId prefix}
         - {name: lowStockOnly, in: query, schema: {type: boolean, default: false}, description: availableQty <= 5}
       responses:
@@ -72,7 +73,7 @@ paths:
       - {name: skuId, in: path, required: true, schema: {type: string, format: uuid}}
     put:
       operationId: setStock
-      summary: Set the absolute available quantity (reserved quantity is untouched)
+      summary: Set the absolute available quantity (reserved quantity is untouched); an unknown SKU answers 404 STOCK_NOT_FOUND, its row is created by the sku.created event
       requestBody:
         required: true
         content:

@@ -4,8 +4,9 @@ info:
   version: 1.0.0
   description: |
     Current price per SKU plus price history. Prices are integer minor units.
-    Error codes: VALIDATION_ERROR (400), UNAUTHORIZED (401), FORBIDDEN (403), PRICE_NOT_FOUND (404),
-    INVALID_PRICE (400).
+    Error codes: VALIDATION_ERROR (400), MALFORMED_REQUEST (400), INVALID_PRICE (400), UNAUTHORIZED (401),
+    FORBIDDEN (403), PRICE_NOT_FOUND (404), NOT_FOUND (404), METHOD_NOT_ALLOWED (405),
+    UNSUPPORTED_MEDIA_TYPE (415), INTERNAL_ERROR (500).
 servers:
   - url: http://pricing-service.ecom-app.svc.cluster.local:8080
 security:
@@ -56,7 +57,7 @@ paths:
       parameters:
         - {$ref: 'common.yaml#/components/parameters/page'}
         - {$ref: 'common.yaml#/components/parameters/size'}
-        - {$ref: 'common.yaml#/components/parameters/sort'}
+        - {name: sort, in: query, schema: {type: string}, description: "field,asc or field,desc (default updatedAt,desc); sortable fields: skuId, priceCents, currency, updatedAt"}
       responses:
         '200':
           description: OK
@@ -69,6 +70,7 @@ paths:
       - {name: skuId, in: path, required: true, schema: {type: string, format: uuid}}
     put:
       operationId: setPrice
+      summary: Setting the current amount and currency again is a no-op; no history row and no price.changed event
       requestBody:
         required: true
         content:
@@ -78,7 +80,7 @@ paths:
               required: [priceCents]
               properties:
                 priceCents: {type: integer, format: int64, minimum: 0}
-                currency: {type: string, default: CNY}
+                currency: {type: string, maxLength: 3, default: CNY, description: trimmed and upper cased}
       responses:
         '200':
           description: OK

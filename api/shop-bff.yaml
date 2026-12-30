@@ -5,15 +5,18 @@ info:
   description: |
     Storefront aggregation layer. Context path /api/shop; public base URL
     https://shop.xinxi.space/api/shop. It owns the user session: OIDC authorization code flow against
-    the Keycloak client ecom-shop-bff, session stored in Redis database 1, cookie ECOM_SESSION
-    (HttpOnly, Secure, SameSite=Lax, path /). State changing requests require CSRF protection: the
-    BFF issues the readable cookie XSRF-TOKEN and expects the header X-XSRF-TOKEN. Responses are
-    never cached (Cache-Control: no-store). The BFF forwards the user access token to services.
+    the Keycloak client ecom-shop-bff with the fixed redirect URI
+    https://shop.xinxi.space/api/shop/login/oauth2/code/keycloak, session stored in Redis database 1
+    (timeout 8 h), cookie ECOM_SESSION (HttpOnly, Secure, SameSite=Lax, path /). State changing
+    requests require CSRF protection, anonymous ones included: the BFF issues the readable cookie
+    XSRF-TOKEN and expects the header X-XSRF-TOKEN. Responses are never cached
+    (Cache-Control: no-store). The BFF forwards the user access token to services.
     Login entry point: GET /oauth2/authorization/keycloak (302 to Keycloak).
     Callback: GET /login/oauth2/code/keycloak (handled by Spring Security).
     Error codes: UNAUTHORIZED (401), FORBIDDEN (403), CSRF_INVALID (403), VALIDATION_ERROR (400),
-    CART_EMPTY (400), NOT_FOUND (404), DOWNSTREAM_UNAVAILABLE (503), plus the codes of the
-    downstream services, passed through unchanged.
+    MALFORMED_REQUEST (400), CART_EMPTY (400), NOT_FOUND (404), DOWNSTREAM_UNAVAILABLE (503),
+    INTERNAL_ERROR (500), plus the 4xx codes of the downstream services, passed through with their
+    status, code, title and detail (a downstream 5xx becomes DOWNSTREAM_UNAVAILABLE).
 servers:
   - url: http://shop-bff.ecom-app.svc.cluster.local:8080/api/shop
 paths:
@@ -52,7 +55,7 @@ paths:
   /home:
     get:
       operationId: getHome
-      summary: Category tree plus the first page of ACTIVE products
+      summary: Category tree plus the first 8 ACTIVE products
       responses:
         '200':
           description: OK
@@ -163,7 +166,7 @@ paths:
         - {name: couponCode, in: query, schema: {type: string, maxLength: 32}}
       responses:
         '200':
-          description: Cart with totals, saved addresses and usable coupons
+          description: Cart with totals, saved addresses and the first 100 usable coupons
           content:
             application/json:
               schema: {$ref: '#/components/schemas/CheckoutView'}
@@ -197,6 +200,7 @@ paths:
       parameters:
         - {$ref: 'common.yaml#/components/parameters/page'}
         - {$ref: 'common.yaml#/components/parameters/size'}
+        - {name: sort, in: query, schema: {type: string}, description: "field,asc or field,desc (default createdAt,desc); sortable fields: createdAt, updatedAt, expiresAt, payableCents, orderNo, status"}
         - {name: status, in: query, schema: {$ref: 'order-service.yaml#/components/schemas/OrderStatus'}}
       responses:
         '200':
@@ -368,7 +372,7 @@ paths:
         - {name: status, in: query, schema: {type: string, enum: [AVAILABLE, RESERVED, REDEEMED, RELEASED, EXPIRED]}}
       responses:
         '200':
-          description: OK
+          description: The first 100 coupons of the caller, as a plain array
           content:
             application/json:
               schema:
@@ -552,6 +556,7 @@ components:
           properties:
             payment:
               nullable: true
+              description: the payment the order points at, otherwise the newest attempt of the order, null when the order has none; the storefront has no payment list, so earlier attempts are not reachable here
               allOf:
                 - {$ref: 'payment-service.yaml#/components/schemas/PaymentDto'}
             shipment:

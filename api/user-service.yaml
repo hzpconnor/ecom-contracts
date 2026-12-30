@@ -3,10 +3,13 @@ info:
   title: user-service
   version: 1.0.0
   description: |
-    Customer profiles and addresses. userId is the Keycloak sub.
-    Error codes: VALIDATION_ERROR (400), UNAUTHORIZED (401), FORBIDDEN (403), USER_NOT_FOUND (404),
-    ADDRESS_NOT_FOUND (404), EMAIL_ALREADY_REGISTERED (409), KEYCLOAK_UNAVAILABLE (503),
-    DOWNSTREAM_UNAVAILABLE (503).
+    Customer profiles and addresses. userId is the Keycloak sub. GET and PUT /api/v1/users/me
+    provision the profile of an authenticated Keycloak user that has no local row yet, without
+    publishing user.registered; the internal endpoints keep answering 404 for such a user.
+    Error codes: VALIDATION_ERROR (400), MALFORMED_REQUEST (400), UNAUTHORIZED (401), FORBIDDEN (403),
+    USER_NOT_FOUND (404), ADDRESS_NOT_FOUND (404), NOT_FOUND (404), METHOD_NOT_ALLOWED (405),
+    UNSUPPORTED_MEDIA_TYPE (415), EMAIL_ALREADY_REGISTERED (409), KEYCLOAK_UNAVAILABLE (503),
+    INTERNAL_ERROR (500).
 servers:
   - url: http://user-service.ecom-app.svc.cluster.local:8080
 security:
@@ -115,7 +118,7 @@ paths:
       parameters:
         - {$ref: 'common.yaml#/components/parameters/page'}
         - {$ref: 'common.yaml#/components/parameters/size'}
-        - {$ref: 'common.yaml#/components/parameters/sort'}
+        - {name: sort, in: query, schema: {type: string}, description: "field,asc or field,desc (default createdAt,desc); sortable fields: email, displayName, status, createdAt"}
         - {name: q, in: query, schema: {type: string}, description: email or display name contains}
       responses:
         '200':
@@ -202,7 +205,7 @@ paths:
                   items: {type: string, format: uuid}
       responses:
         '200':
-          description: OK
+          description: Only the users that exist, in request order; unknown ids are omitted and duplicates collapse
           content:
             application/json:
               schema:

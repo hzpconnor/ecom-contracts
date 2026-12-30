@@ -18,7 +18,8 @@ Every Kafka message is a JSON object:
 
 - Kafka key is `aggregateId`. Header `traceparent` is set when a trace is active.
 - `eventId` is unique per event. Consumers deduplicate on `eventId` with a `processed_events`
-  table keyed by `(consumer_group, event_id)`.
+  table keyed by `(consumer_group, event_id)`; cart-service has no database and keeps the markers in
+  Redis (`ecom:processed:{consumerGroup}:{eventId}`, 7 day TTL).
 - `version` starts at 1 and is bumped when a payload changes. Consumers ignore unknown fields.
 - Producers write the event to their outbox in the same transaction as the state change, then a
   relay publishes it. Publishing is at least once.
@@ -44,29 +45,31 @@ Every Kafka message is a JSON object:
 | payment.failed | ecom.payment.events | payment-service | notification-service | simulated failure |
 | payment.expired | ecom.payment.events | payment-service | none | timeout |
 | payment.refunded | ecom.payment.events | payment-service | order-service | refund completed |
-| shipment.created | ecom.shipment.events | shipping-service | none | shipment prepared |
+| shipment.created | ecom.shipment.events | shipping-service | none (acknowledged by notification-service, see the note below) | shipment prepared |
 | shipment.dispatched | ecom.shipment.events | shipping-service | order-service, notification-service | admin dispatch |
 | shipment.delivered | ecom.shipment.events | shipping-service | order-service, notification-service | admin delivery |
-| shipment.cancelled | ecom.shipment.events | shipping-service | none | refund |
-| product.created | ecom.catalog.events | product-service | product-service (search index) | admin create |
+| shipment.cancelled | ecom.shipment.events | shipping-service | none (acknowledged by notification-service, see the note below) | refund |
+| product.created | ecom.catalog.events | product-service | product-service (search index) | admin create, followed by one `sku.created` per SKU of the new product |
 | product.updated | ecom.catalog.events | product-service | product-service (search index) | admin update |
 | product.status-changed | ecom.catalog.events | product-service | product-service (search index) | status change |
 | product.deleted | ecom.catalog.events | product-service | product-service (search index) | admin delete |
-| sku.created | ecom.catalog.events | product-service | inventory-service, product-service (search index) | SKU added |
+| sku.created | ecom.catalog.events | product-service | inventory-service, product-service (search index) | SKU added, or created together with a new product |
 | sku.updated | ecom.catalog.events | product-service | product-service (search index) | SKU changed |
 | category.updated | ecom.catalog.events | product-service | product-service (search index) | category changed |
-| price.changed | ecom.pricing.events | pricing-service | none | price set |
+| price.changed | ecom.pricing.events | pricing-service | none | price set to a different amount or currency; an unchanged price is a no-op and publishes nothing |
 | coupon.claimed | ecom.promotion.events | promotion-service | notification-service | coupon claimed |
 | coupon.redeemed | ecom.promotion.events | promotion-service | none | order paid |
-| coupon.released | ecom.promotion.events | promotion-service | none | order cancelled |
+| coupon.released | ecom.promotion.events | promotion-service | none | order cancelled, explicit release or reservation timeout |
 | user.registered | ecom.user.events | user-service | notification-service | registration |
 
 Consumer group name: `<consumer-service>.<producer-domain>`, for example `inventory-service.order`.
 
-notification-service subscribes to the order, inventory, payment, shipment, promotion and user topics,
-but it creates a notification only for the event types that have a value in
-`api/notification-service.yaml#/components/schemas/NotificationType`; every other event on those topics is
-acknowledged without a notification.
+notification-service subscribes to the order, inventory, payment, shipment, promotion and user topics
+with one consumer group per topic. It creates a notification for `user.registered`,
+`order.awaiting-payment`, `order.cancelled`, `order.refunded`, `order.completed`, `payment.succeeded`,
+`payment.failed`, `shipment.dispatched`, `shipment.delivered` and `coupon.claimed`; every other event on
+those topics is acknowledged without a notification, `order.created` included (`ORDER_CREATED` of
+`api/notification-service.yaml#/components/schemas/NotificationType` is never produced).
 
 ## Payloads
 
@@ -123,7 +126,7 @@ Shared fragments:
 | shipment.created | shipmentId, orderId, userId, createdAt |
 | shipment.dispatched | shipmentId, orderId, userId, carrier, trackingNo, dispatchedAt |
 | shipment.delivered | shipmentId, orderId, userId, deliveredAt |
-| shipment.cancelled | shipmentId, orderId, userId, reason, cancelledAt |
+| shipment.cancelled | shipmentId, orderId, userId, reason (always `ORDER_REFUNDED`), cancelledAt |
 
 ### Catalogue events (topic `ecom.catalog.events`)
 
@@ -156,7 +159,8 @@ Shared fragments:
 
 ## Consumer rules
 
-1. Deduplicate on `eventId` inside the same transaction as the side effect.
+1. Deduplicate on `eventId` inside the same transaction as the side effect. cart-service writes its
+   Redis marker outside a transaction; its side effect, deleting hash fields, is idempotent.
 2. Ignore an event whose outcome is already reflected in the current state.
 3. Never fail on an unknown `eventType`: log at debug and acknowledge.
 4. Retry transient failures with the Spring Kafka default error handling. After the retries are

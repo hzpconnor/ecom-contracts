@@ -34,6 +34,10 @@ Applies to every backend service, both BFFs, the gateway and both frontends.
 - Identifiers: UUID strings. Timestamps: ISO 8601 UTC, for example `2026-12-29T12:00:00Z`.
 - Pagination: query `page` (0-based), `size` (default 20, max 100), `sort` (`field,asc` or `field,desc`).
   Response body: `{"items": [], "page": 0, "size": 20, "totalElements": 0, "totalPages": 0}`.
+  `page < 0`, `size < 1` and `size > 100` are rejected with 400 `VALIDATION_ERROR`, never clamped.
+  `sort` is accepted only where the OpenAPI document of the endpoint declares it; the sortable fields
+  are listed there and an unknown field answers 400 `VALIDATION_ERROR`. An endpoint that does not
+  declare `sort` ignores the parameter.
 - Errors: RFC 9457 `application/problem+json`:
 
   ```json
@@ -49,26 +53,37 @@ Applies to every backend service, both BFFs, the gateway and both frontends.
   ```
 
   Validation failures add `"errors": [{"field": "quantity", "message": "must be at least 1"}]`.
-  `code` is stable, SCREAMING_SNAKE_CASE and listed per service in `api/*.yaml`.
+  `code` is stable, SCREAMING_SNAKE_CASE and listed per service in `api/*.yaml`. The shared handler
+  adds 400 `MALFORMED_REQUEST` for a body it cannot read, 404 `NOT_FOUND` for an unmapped path and
+  500 `INTERNAL_ERROR` for an unexpected failure. A wrong HTTP method on a mapped path and an
+  unsupported request content type answer 405 `METHOD_NOT_ALLOWED` and 415 `UNSUPPORTED_MEDIA_TYPE` in
+  the catalog services and in admin-bff; the other services answer 500 `INTERNAL_ERROR` for both.
 - Idempotency: `Idempotency-Key` header (UUID) on `POST /api/v1/orders`. Other creates are
   idempotent by business key as specified in the OpenAPI documents.
 - Correlation: accept `X-Request-Id`, echo it in the response, log it, and propagate it to
-  downstream calls and Kafka headers.
+  downstream calls. A Kafka record carries the `traceId` of the envelope and a `traceparent` header
+  when a trace is active (see `events.md`); `X-Request-Id` is not a Kafka header.
 - No cookies and no server side session in services; only the BFFs use them.
 
 ## 3. Service to service calls
 
-- OpenFeign with base URL `http://<service>.ecom-app.svc.cluster.local:8080`. No service registry:
-  Kubernetes DNS plus Spring Cloud LoadBalancer with a static service list.
+- OpenFeign with base URL `http://<service>.ecom-app.svc.cluster.local:8080`, bound from
+  `ecom.clients.<name>.url`. No service registry and no client side load balancing: the URL is a
+  Kubernetes DNS name that the JVM resolves.
 - Propagate the caller `Authorization` header.
-- Every Feign call is wrapped in a Resilience4j circuit breaker. Without an explicit fallback a
-  failure surfaces as `503` with code `DOWNSTREAM_UNAVAILABLE`.
+- Every Feign call is wrapped in a Resilience4j circuit breaker, through `CircuitBreakerFactory` or
+  through the Resilience4j `@CircuitBreaker` annotation with a fallback. A transport failure, a
+  downstream 5xx or an open circuit surfaces as `503` with code `DOWNSTREAM_UNAVAILABLE`; a 4xx
+  problem answer of the downstream service keeps its own status and code.
 - A service never reads or writes another service database.
 
 ## 4. Events
 
 See `events.md`. Producers use a transactional outbox; consumers are idempotent through a
-`processed_events` table. JSON payloads, no schema registry.
+`processed_events` table, or through Redis keys for a service without a database (cart-service).
+JSON payloads, no schema registry. `ecom-commons.yaml` wraps the platform
+`EventEnvelopeDeserializer` in Spring Kafka's `ErrorHandlingDeserializer`, so a record that is not a
+valid envelope is logged and skipped instead of blocking the partition.
 
 ## 5. Data
 
@@ -103,11 +118,15 @@ All configuration comes from environment variables so that manifests stay identi
 | `OTEL_COLLECTOR_ENDPOINT` | all | `http://otel-collector.ecom-platform.svc.cluster.local:4318` |
 | `JAVA_TOOL_OPTIONS` | all | `-Xms256m -Xmx768m` (gateway `-Xmx384m`) |
 | `TZ` | all | `UTC` |
+| `<SERVICE>_URL` | every service and BFF that calls another service | optional override of `ecom.clients.<name>.url`, for example `http://product-service.ecom-app.svc.cluster.local:8080` |
+| `SHOP_PUBLIC_BASE_URL` | shop-bff | `https://shop.xinxi.space` |
+| `OAUTH_REDIRECT_URI` | admin-bff | `https://admin.xinxi.space/api/admin/login/oauth2/code/keycloak` |
 
 ## 7. Observability
 
 - Actuator exposes `health` and `info` only. Probes: `/actuator/health/liveness` and
-  `/actuator/health/readiness`.
+  `/actuator/health/readiness`. Both BFFs run under a context path, so their probes are
+  `/api/shop/actuator/health/...` and `/api/admin/actuator/health/...`.
 - Telemetry is pushed with OTLP over HTTP to `OTEL_COLLECTOR_ENDPOINT`:
   - metrics `management.otlp.metrics.export.url=<endpoint>/v1/metrics`
   - traces `management.opentelemetry.tracing.export.otlp.endpoint=<endpoint>/v1/traces`
@@ -127,7 +146,8 @@ All configuration comes from environment variables so that manifests stay identi
 - No Lombok, no MapStruct: records for DTOs and events, plain classes for JPA entities.
 - Image: `docker.io/ecom/<service-name>:<version>`, built with the Jib Maven plugin from base image
   `docker.m.daocloud.io/library/eclipse-temurin:25-jre-noble` (`jib:buildTar`), then imported into
-  containerd (`sudo ctr -n k8s.io images import target/jib-image.tar`). Manifests use
+  containerd (`sudo ctr -n k8s.io images import target/jib-image.tar`). The tar carries the pinned
+  tag and `latest`, so remove the `latest` tag from containerd after the import. Manifests use
   `imagePullPolicy: Never` and pin the exact tag; `latest` is never used.
 - The build host has no Docker daemon, so nothing may depend on Docker or Testcontainers.
 
@@ -143,8 +163,9 @@ All configuration comes from environment variables so that manifests stay identi
   once per JVM and shares it, so tests must not assume an empty database. Prefer one
   `@SpringBootTest` class per module and group cases with `@Nested`; two classes with different
   context configuration create two contexts whose Kafka listeners of the same group would compete.
-- Post-deployment smoke tests live in `ecom-platform/scripts` and run from acrosswall against
-  in-cluster ClusterIP addresses.
+- Post-deployment smoke tests live in the `scripts/` directory of the owning team repository
+  (`ecom-catalog/scripts/smoke-catalog.sh`, `ecom-fulfillment/scripts/smoke.sh`) and run on the ECS
+  control plane host against in-cluster ClusterIP addresses.
 
 ## 10. Code style
 
@@ -167,7 +188,7 @@ working reference: copy it.
 | pagination | `PageResponse.of(items, page, size, totalElements)` |
 | current user | `CurrentUser.requiredUserId()`, `CurrentUser.hasRole("admin")` |
 | anonymous endpoints | `ecom.security.anonymous-paths` in `application.yaml`, entries like `GET /api/v1/products` |
-| downstream calls | `@FeignClient(url = "${ecom.clients.<name>.url}")`; token propagation, problem+json error decoding and timeouts come from commons; wrap calls in a Resilience4j circuit breaker through `CircuitBreakerFactory` (the Spring Cloud `@CircuitBreaker` annotation no longer exists in Spring Cloud 2026) |
+| downstream calls | `@FeignClient(url = "${ecom.clients.<name>.url}")`; token propagation, problem+json error decoding and timeouts come from commons; wrap every call in a Resilience4j circuit breaker, through `CircuitBreakerFactory` or through the Resilience4j `@CircuitBreaker` annotation with a fallback (the Spring Cloud `@CircuitBreaker` annotation no longer exists in Spring Cloud 2026) |
 | tests | `AbstractInfraIT`, `JwtTestSupport.customer(userId)` and `JwtTestSupport.admin(userId)` |
 
 ### Spring Boot 4 specifics

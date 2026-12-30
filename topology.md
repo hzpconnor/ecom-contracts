@@ -40,7 +40,7 @@ The gateway `spring-cloud-gateway` stays in `ecom-platform` and replaces the ngi
 | Redis | `redis.ecom-platform.svc.cluster.local` | 6379 |
 | Elasticsearch | `elasticsearch.ecom-platform.svc.cluster.local` | 9200 |
 | SeaweedFS S3 | `seaweedfs.ecom-platform.svc.cluster.local` | 8333 |
-| Keycloak | `keycloak.ecom-platform.svc.cluster.local` | 8080 (needs `Host: auth.xinxi.space`) |
+| Keycloak | `keycloak.ecom-platform.svc.cluster.local` | 8080 (answers with or without `Host: auth.xinxi.space`; the issuer is always the public URL) |
 | OTel Collector | `otel-collector.ecom-platform.svc.cluster.local` | 4317 gRPC, 4318 HTTP |
 
 ## Ingress
@@ -70,7 +70,7 @@ One topic per producing domain, 1 partition, replication factor 1, message key =
 
 | Topic | Producer | Consumer groups |
 | --- | --- | --- |
-| `ecom.order.events` | order-service | `inventory-service.order`, `order-service.order` (none), `cart-service.order`, `promotion-service.order`, `shipping-service.order`, `notification-service.order`, `payment-service.order` |
+| `ecom.order.events` | order-service | `inventory-service.order`, `cart-service.order`, `promotion-service.order`, `shipping-service.order`, `notification-service.order`, `payment-service.order`; order-service does not consume its own topic |
 | `ecom.inventory.events` | inventory-service | `order-service.inventory`, `notification-service.inventory` |
 | `ecom.payment.events` | payment-service | `order-service.payment`, `notification-service.payment` |
 | `ecom.shipment.events` | shipping-service | `order-service.shipment`, `notification-service.shipment` |
@@ -85,10 +85,12 @@ Consumer group naming: `<consumer-service>.<producer-domain>`.
 
 | Key | Owner | Type |
 | --- | --- | --- |
-| `ecom:cart:{userId}` | cart-service | hash, field `skuId`, value JSON `{"quantity":2,"addedAt":"..."}` |
+| `ecom:cart:{userId}` | cart-service | hash, field `skuId`, value JSON `{"quantity":2,"addedAt":"..."}`, no TTL |
+| `ecom:processed:{consumerGroup}:{eventId}` | cart-service | string, consumer idempotency marker, 7 day TTL |
 | `ecom:session:*` | shop-bff, admin-bff | Spring Session, namespace `ecom:session`, database 1 |
 
-Redis runs with `maxmemory 128Mi` and `noeviction`; cart and session data must stay small.
+Redis runs with `maxmemory 128Mi` and `noeviction`; cart and session data must stay small. A cart key
+is removed only by `DELETE /api/v1/cart` or by an `order.created` event.
 
 ## Elasticsearch
 

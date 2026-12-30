@@ -5,15 +5,22 @@ info:
   description: |
     Administration console aggregation layer. Context path /api/admin; public base URL
     https://admin.xinxi.space/api/admin (protected by a Cloudflare Access policy). OIDC authorization
-    code flow against the Keycloak client ecom-admin-bff, session in Redis database 1, cookie
-    ECOM_SESSION (HttpOnly, Secure, SameSite=Lax, path /). Every endpoint requires an authenticated
-    session with the realm role admin; anonymous requests get 401 and authenticated non-admin
-    sessions get 403. CSRF: readable cookie XSRF-TOKEN plus header X-XSRF-TOKEN on state changing
-    requests. Responses are never cached.
+    code flow against the Keycloak client ecom-admin-bff with the fixed redirect URI
+    https://admin.xinxi.space/api/admin/login/oauth2/code/keycloak, session in Redis database 1,
+    cookie ECOM_SESSION (HttpOnly, Secure, SameSite=Lax, path /). Every endpoint except the login
+    endpoints, the probes and POST /logout requires an authenticated session with the realm role
+    admin; anonymous requests get 401 (an anonymous POST /logout answers 204) and authenticated
+    non-admin sessions get 403. CSRF: readable cookie XSRF-TOKEN plus header X-XSRF-TOKEN on state
+    changing requests; it is only enforced for authenticated clients, so an anonymous state changing
+    request answers 401 instead of 403. Responses are never cached.
     Login entry point: GET /oauth2/authorization/keycloak (302 to Keycloak).
     Callback: GET /login/oauth2/code/keycloak.
     Error codes: UNAUTHORIZED (401), FORBIDDEN (403), CSRF_INVALID (403), VALIDATION_ERROR (400),
-    NOT_FOUND (404), DOWNSTREAM_UNAVAILABLE (503), plus downstream codes passed through unchanged.
+    MALFORMED_REQUEST (400), NOT_FOUND (404), METHOD_NOT_ALLOWED (405), IMAGE_TOO_LARGE (413, an
+    upload above 10 MB per file or 60 MB per request), UNSUPPORTED_MEDIA_TYPE (415),
+    DOWNSTREAM_UNAVAILABLE (503), INTERNAL_ERROR (500), plus the 4xx codes of the downstream services,
+    passed through with their status, code, title and detail (a downstream 5xx becomes
+    DOWNSTREAM_UNAVAILABLE).
 servers:
   - url: http://admin-bff.ecom-app.svc.cluster.local:8080/api/admin
 paths:
@@ -36,6 +43,7 @@ paths:
   /dashboard/summary:
     get:
       operationId: getDashboard
+      summary: Aggregates the order, inventory, shipment and user statistics; 503 DOWNSTREAM_UNAVAILABLE when any of the four sources is unavailable
       responses:
         '200':
           description: OK
@@ -199,6 +207,7 @@ paths:
   /categories:
     get:
       operationId: listCategories
+      summary: Category tree of the ACTIVE categories only; product-service has no admin listing, so HIDDEN categories are not returned
       responses:
         '200':
           description: OK
@@ -490,7 +499,7 @@ paths:
       operationId: getOrder
       responses:
         '200':
-          description: Order with its payment and shipment
+          description: Order with its payment and shipment. payment is the attempt referenced by paymentId, or the newest attempt when the order has none; earlier attempts are listed by GET /payments?orderId={orderId}
           content:
             application/json:
               schema: {$ref: '#/components/schemas/OrderDetailView'}
@@ -755,6 +764,7 @@ components:
           properties:
             payment:
               nullable: true
+              description: the attempt referenced by paymentId, otherwise the newest attempt of the order, null when the order has none
               allOf:
                 - {$ref: 'payment-service.yaml#/components/schemas/PaymentDto'}
             shipment:

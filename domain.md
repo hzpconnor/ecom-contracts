@@ -13,7 +13,7 @@ Services own their schema; the fields below are the contract. `id` is a UUID unl
 
 - `categories`: id, parentId (nullable), name, slug, sortOrder, status (ACTIVE, HIDDEN), createdAt, updatedAt
 - `products`: id, title, subtitle, description, categoryId, status (DRAFT, ACTIVE, OFFLINE), mainImageBaseKey (nullable, `p/{sha256}`), createdAt, updatedAt
-- `skus`: id, productId, skuCode (unique), specs (JSON object, for example `{"color":"black","storage":"256G"}`), status (ACTIVE, DISABLED), createdAt, updatedAt
+- `skus`: id, productId, skuCode (unique), specs (JSON object stored as text, at most 4000 characters, for example `{"color":"black","storage":"256G"}`), status (ACTIVE, DISABLED), createdAt, updatedAt
 - `product_images`: id, productId, skuId (nullable), role (MAIN, GALLERY), baseKey (`p/{sha256}`), originalExt (jpg, png or webp), contentType, width, height, sizeBytes, sortOrder, createdAt
   - object keys are `p/{sha256}/orig.{originalExt}`, `p/{sha256}/list.jpg` (max 800 px) and `p/{sha256}/thumb.jpg` (max 200 px); public URLs are `/media/{key}`
 
@@ -43,6 +43,7 @@ Services own their schema; the fields below are the contract. `id` is a UUID unl
 
 - `stock`: skuId (primary key), availableQty, reservedQty, updatedAt, version
 - `reservations`: id, orderId, skuId, quantity, status (RESERVED, COMMITTED, RELEASED), createdAt, updatedAt (unique on orderId + skuId)
+- `restock_log`: orderId (primary key), restockedAt - one row per restocked order, so that a repeated `order.refunded` does not restock twice
 
 ### payment-service (database `payment`)
 
@@ -56,7 +57,7 @@ Services own their schema; the fields below are the contract. `id` is a UUID unl
 ### notification-service (database `notification`)
 
 - `notifications`: id, userId, type, title, body, payload (JSON), readAt, createdAt
-- `delivery_logs`: id, notificationId, channel (IN_APP, EMAIL, SMS), target, status (SENT, FAILED), detail, createdAt
+- `delivery_logs`: id, notificationId, channel (IN_APP, EMAIL, SMS), target (nullable), status (SENT, FAILED), detail (nullable), createdAt
 
 ## 2. State machines
 
@@ -70,7 +71,8 @@ PENDING | AWAITING_PAYMENT --customer cancel or expiry--> CANCELLED
 PAID | SHIPPED | COMPLETED --admin refund--> REFUNDING --payment.refunded--> REFUNDED
 ```
 
-No other transition is allowed. An event that does not match the current status is ignored and logged.
+No other transition is allowed. An event that does not match the current status is ignored and logged,
+and so is a `payment.succeeded` whose `amountCents` differs from `payableCents`.
 
 ### Payment
 
@@ -82,18 +84,22 @@ No other transition is allowed. An event that does not match the current status 
 
 ### Inventory reservation
 
-`RESERVED -> COMMITTED` (order paid) or `RESERVED -> RELEASED` (order cancelled).
+`RESERVED -> COMMITTED` (order paid) or `RESERVED -> RELEASED` (order cancelled). A refund adds the
+committed quantity back to the available stock and leaves the reservation `COMMITTED`.
 
 ### User coupon
 
-`AVAILABLE -> RESERVED -> REDEEMED`; `RESERVED -> RELEASED -> AVAILABLE`; `AVAILABLE -> EXPIRED`.
+`AVAILABLE -> RESERVED -> REDEEMED`; `RESERVED -> AVAILABLE` on release or on the reservation timeout
+(`RESERVED -> RELEASED -> AVAILABLE` runs in one transaction, so `RELEASED` is never observable).
+`EXPIRED` is never written: a coupon whose template window has ended stays `AVAILABLE` and is rejected
+with 409 `COUPON_EXPIRED` by the calculation and by reserve.
 
 ## 3. Flows
 
 ### Create order (synchronous part, order-service)
 
 1. Read `userId` from the JWT.
-2. `product-service POST /api/v1/products/summaries`: validate that product and SKU are ACTIVE; snapshot title, skuCode, specs, image.
+2. `product-service POST /api/v1/products/summaries`: snapshot title, skuCode, specs, image and the product and SKU status; the caller rejects a SKU that is not ACTIVE.
 3. `pricing-service POST /api/v1/prices/skus:batch`: unit prices; a missing price fails with 409 `PRICE_UNAVAILABLE`.
 4. `inventory-service POST /api/v1/inventory/skus:batch`: pre-check; a shortage fails with 409 `OUT_OF_STOCK`.
 5. `user-service GET /internal/v1/users/{userId}/addresses/{addressId}`: address snapshot; missing fails with 404 `ADDRESS_NOT_FOUND`.
@@ -114,30 +120,36 @@ No other transition is allowed. An event that does not match the current status 
 - promotion-service consumes `order.paid`: reserved coupons -> REDEEMED.
 - shipping-service consumes `order.paid`: create a PREPARING shipment, emit `shipment.created`.
 - Admin dispatch (`POST /api/v1/admin/shipments/{id}/dispatch`) emits `shipment.dispatched`; order-service moves to SHIPPED. Admin delivery emits `shipment.delivered`; order-service moves to COMPLETED.
-- notification-service consumes order, payment, shipment and user events and writes in-app notifications plus simulated email and SMS delivery logs.
-- Timers: order-service cancels unpaid orders after `expiresAt` (30 minutes after creation) and emits `order.cancelled`; payment-service expires pending payments after their `expiresAt`; promotion-service releases coupon reservations older than 30 minutes.
+- notification-service consumes order, inventory, payment, shipment, promotion and user events and writes in-app notifications plus simulated email and SMS delivery logs; only the event types listed in `events.md` produce a notification.
+- Timers: order-service cancels unpaid orders after `expiresAt` (30 minutes after creation) and emits `order.cancelled`; payment-service expires a pending payment 15 minutes after its creation (`ecom.payment.ttl`, not derived from the order) and emits `payment.expired`; promotion-service releases coupon reservations older than 30 minutes.
 
 ### Refund
 
 1. Admin calls `POST /api/v1/admin/orders/{orderId}/refund`.
 2. order-service moves the order to REFUNDING and emits `order.refund-requested`.
-3. payment-service consumes it, creates a refund and emits `payment.refunded`.
+3. payment-service consumes it, creates a refund for the amount of the payment (always `SUCCEEDED`; it logs a warning when the amount of the event differs) and emits `payment.refunded`.
 4. order-service consumes `payment.refunded`: REFUNDING -> REFUNDED, emit `order.refunded`.
-5. inventory-service restocks the committed lines, shipping-service cancels an undelivered shipment, notification-service informs the customer.
+5. inventory-service adds the committed quantities back to the available stock (the reservations stay COMMITTED) and emits `inventory.restocked`, shipping-service cancels an undelivered shipment, notification-service informs the customer.
 
 ## 4. Business rules
 
 - Prices are snapshotted on the order; later price changes never affect an existing order.
-- At most one promotion applies (the one with the largest discount). A coupon stacks on top of it.
-  The total discount never exceeds the subtotal. Line discounts are distributed proportionally and the
-  last line absorbs the rounding remainder.
+- At most one promotion applies (the one with the largest discount; ties go to the higher `priority`,
+  then to the lower id, and a promotion that yields no discount is not applied). A coupon stacks on top
+  of it. The total discount never exceeds the subtotal. Line discounts are distributed proportionally
+  over every line and the last line absorbs the rounding remainder; a `CATEGORY` promotion counts only
+  its own lines for its threshold and its discount amount.
 - Inventory is reserved for the whole order or not at all.
 - One pending payment per order at a time. A failed or expired attempt does not change the order
   status; the customer may retry until the order `expiresAt`.
 - Cancellation is only possible before payment. After payment only a full refund is possible.
+- A customer only sees own orders: an order of another user is reported as 404 `ORDER_NOT_FOUND`, for
+  reading as well as for cancelling.
 - The cart holds at most 50 distinct SKUs and 99 units per SKU.
 - Registration creates the Keycloak user with role `customer` and the local profile row; if the local
-  row cannot be created, the Keycloak user is deleted again.
+  row cannot be created, the Keycloak user is deleted again. A Keycloak user that has no local row gets
+  its profile on the first `GET` or `PUT /api/v1/users/me`, built from the token claims; that repair
+  publishes no `user.registered` and the internal endpoints keep answering 404.
 - A product can only be deleted while it is DRAFT. ACTIVE products are taken OFFLINE instead.
 
 ## 5. Synchronous dependency matrix

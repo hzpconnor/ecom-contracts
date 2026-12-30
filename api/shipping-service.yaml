@@ -4,8 +4,11 @@ info:
   version: 1.0.0
   description: |
     Shipments created from order.paid events; dispatch and delivery are administrator actions.
-    Error codes: VALIDATION_ERROR (400), UNAUTHORIZED (401), FORBIDDEN (403), SHIPMENT_NOT_FOUND (404),
-    SHIPMENT_NOT_DISPATCHABLE (409), SHIPMENT_NOT_DELIVERABLE (409).
+    The address and item snapshots are those of the order.paid event: a property that was null there
+    is omitted, and an event without a shipping address leaves an empty address object.
+    Error codes: VALIDATION_ERROR (400), MALFORMED_REQUEST (400), UNAUTHORIZED (401), FORBIDDEN (403),
+    SHIPMENT_NOT_FOUND (404), NOT_FOUND (404), SHIPMENT_NOT_DISPATCHABLE (409),
+    SHIPMENT_NOT_DELIVERABLE (409), INTERNAL_ERROR (500).
 servers:
   - url: http://shipping-service.ecom-app.svc.cluster.local:8080
 security:
@@ -95,7 +98,7 @@ components:
         status: {type: string, enum: [PREPARING, DISPATCHED, DELIVERED, CANCELLED]}
         carrier: {type: string, nullable: true}
         trackingNo: {type: string, nullable: true}
-        address: {$ref: 'common.yaml#/components/schemas/Address'}
+        address: {$ref: 'common.yaml#/components/schemas/Address', description: empty object when the order.paid event carried no address}
         items:
           type: array
           items: {$ref: '#/components/schemas/ShipmentItemDto'}

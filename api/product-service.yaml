@@ -7,11 +7,12 @@ info:
     (searchable text and filters only, no prices) and writes images to the SeaweedFS images bucket.
     Image object keys are p/{sha256}/orig.{ext}, p/{sha256}/list.jpg and p/{sha256}/thumb.jpg;
     public URLs are /media/{key}.
-    Error codes: VALIDATION_ERROR (400), UNAUTHORIZED (401), FORBIDDEN (403), PRODUCT_NOT_FOUND (404),
-    SKU_NOT_FOUND (404), CATEGORY_NOT_FOUND (404), IMAGE_NOT_FOUND (404), INVALID_IMAGE (400),
-    IMAGE_TOO_LARGE (413), DUPLICATE_SKU_CODE (409), CATEGORY_NOT_EMPTY (409),
-    PRODUCT_NOT_DELETABLE (409), PRODUCT_NOT_ACTIVATABLE (409), SEARCH_UNAVAILABLE (503),
-    STORAGE_UNAVAILABLE (503).
+    Error codes: VALIDATION_ERROR (400), MALFORMED_REQUEST (400), INVALID_IMAGE (400), UNAUTHORIZED (401),
+    FORBIDDEN (403), PRODUCT_NOT_FOUND (404), SKU_NOT_FOUND (404), CATEGORY_NOT_FOUND (404),
+    IMAGE_NOT_FOUND (404), NOT_FOUND (404), METHOD_NOT_ALLOWED (405), IMAGE_TOO_LARGE (413),
+    UNSUPPORTED_MEDIA_TYPE (415), DUPLICATE_SKU_CODE (409), DUPLICATE_CATEGORY_SLUG (409),
+    CATEGORY_NOT_EMPTY (409), PRODUCT_NOT_DELETABLE (409), PRODUCT_NOT_ACTIVATABLE (409),
+    SEARCH_UNAVAILABLE (503), STORAGE_UNAVAILABLE (503), INTERNAL_ERROR (500).
 servers:
   - url: http://product-service.ecom-app.svc.cluster.local:8080
 security:
@@ -39,7 +40,7 @@ paths:
       parameters:
         - {$ref: 'common.yaml#/components/parameters/page'}
         - {$ref: 'common.yaml#/components/parameters/size'}
-        - {$ref: 'common.yaml#/components/parameters/sort'}
+        - {name: sort, in: query, schema: {type: string}, description: "field,asc or field,desc (default createdAt,desc); sortable fields: createdAt, title, status"}
         - {name: categoryId, in: query, schema: {type: string, format: uuid}}
         - {name: q, in: query, schema: {type: string, maxLength: 100}}
       responses:
@@ -54,6 +55,7 @@ paths:
       - {name: productId, in: path, required: true, schema: {type: string, format: uuid}}
     get:
       operationId: getProduct
+      summary: Public detail of an ACTIVE product; a product that is not ACTIVE answers 404 PRODUCT_NOT_FOUND
       security: []
       responses:
         '200':
@@ -95,7 +97,7 @@ paths:
       parameters:
         - {$ref: 'common.yaml#/components/parameters/page'}
         - {$ref: 'common.yaml#/components/parameters/size'}
-        - {$ref: 'common.yaml#/components/parameters/sort'}
+        - {name: sort, in: query, schema: {type: string}, description: "field,asc or field,desc (default createdAt,desc); sortable fields: createdAt, title, status"}
         - {name: status, in: query, schema: {type: string, enum: [DRAFT, ACTIVE, OFFLINE]}}
         - {name: categoryId, in: query, schema: {type: string, format: uuid}}
         - {name: q, in: query, schema: {type: string, maxLength: 100}}
@@ -108,7 +110,7 @@ paths:
         default: {$ref: 'common.yaml#/components/responses/Problem'}
     post:
       operationId: createProduct
-      summary: Create a DRAFT product with its SKUs
+      summary: Create a DRAFT product with its SKUs; publishes product.created and one sku.created per SKU
       requestBody:
         required: true
         content:
@@ -246,6 +248,7 @@ paths:
       - {name: imageId, in: path, required: true, schema: {type: string, format: uuid}}
     delete:
       operationId: deleteProductImage
+      summary: Deletes the image row and repairs the main image of the product; the objects stay in the images bucket, because their keys are content addressed and may be shared
       responses:
         '204': {description: No content}
         default: {$ref: 'common.yaml#/components/responses/Problem'}
@@ -283,7 +286,7 @@ paths:
         default: {$ref: 'common.yaml#/components/responses/Problem'}
     delete:
       operationId: deleteCategory
-      summary: Fails with CATEGORY_NOT_EMPTY when the category still has products
+      summary: Fails with CATEGORY_NOT_EMPTY when the category still has products or sub categories
       responses:
         '204': {description: No content}
         default: {$ref: 'common.yaml#/components/responses/Problem'}
@@ -294,6 +297,7 @@ components:
     Specs:
       type: object
       additionalProperties: {type: string}
+      description: stored as JSON text, at most 4000 characters
       example: {color: black, storage: 256G}
     CategoryRequest:
       type: object
@@ -301,7 +305,7 @@ components:
       properties:
         name: {type: string, minLength: 1, maxLength: 64}
         slug: {type: string, minLength: 1, maxLength: 64, pattern: '^[a-z0-9-]+$'}
-        parentId: {type: string, format: uuid, nullable: true}
+        parentId: {type: string, format: uuid, nullable: true, description: must not be the category itself}
         sortOrder: {type: integer, default: 0}
         status: {type: string, enum: [ACTIVE, HIDDEN], default: ACTIVE}
     CategoryDto:

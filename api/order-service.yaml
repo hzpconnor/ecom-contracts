@@ -4,11 +4,13 @@ info:
   version: 1.0.0
   description: |
     Order lifecycle. Creation snapshots product, price, discount and address data through synchronous
-    calls, then the rest of the lifecycle is event driven (see domain.md and events.md).
-    Error codes: VALIDATION_ERROR (400), UNAUTHORIZED (401), FORBIDDEN (403), ORDER_NOT_FOUND (404),
-    ADDRESS_NOT_FOUND (404), OUT_OF_STOCK (409), PRICE_UNAVAILABLE (409), PRODUCT_UNAVAILABLE (409),
-    COUPON_NOT_APPLICABLE (409), ORDER_NOT_CANCELLABLE (409), ORDER_NOT_REFUNDABLE (409),
-    IDEMPOTENCY_KEY_CONFLICT (409), DOWNSTREAM_UNAVAILABLE (503).
+    calls, then the rest of the lifecycle is event driven (see domain.md and events.md). A customer
+    only sees own orders; an order of another user answers 404 ORDER_NOT_FOUND.
+    Error codes: VALIDATION_ERROR (400), MALFORMED_REQUEST (400), UNAUTHORIZED (401), FORBIDDEN (403),
+    ORDER_NOT_FOUND (404), ADDRESS_NOT_FOUND (404), NOT_FOUND (404), OUT_OF_STOCK (409),
+    PRICE_UNAVAILABLE (409), PRODUCT_UNAVAILABLE (409), COUPON_NOT_APPLICABLE (409),
+    ORDER_NOT_CANCELLABLE (409), ORDER_NOT_REFUNDABLE (409), IDEMPOTENCY_KEY_CONFLICT (409),
+    DOWNSTREAM_UNAVAILABLE (503), INTERNAL_ERROR (500).
 servers:
   - url: http://order-service.ecom-app.svc.cluster.local:8080
 security:
@@ -17,7 +19,7 @@ paths:
   /api/v1/orders:
     post:
       operationId: createOrder
-      summary: Create an order in status PENDING
+      summary: Create an order in status PENDING; repeated skuId entries are merged into one line
       parameters:
         - {$ref: 'common.yaml#/components/parameters/idempotencyKey'}
       requestBody:
@@ -27,7 +29,7 @@ paths:
             schema: {$ref: '#/components/schemas/CreateOrderRequest'}
       responses:
         '201':
-          description: Created
+          description: Created. A replay with the same Idempotency-Key and the same lines, couponCode and remark returns the stored order; a different body answers 409 IDEMPOTENCY_KEY_CONFLICT.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/OrderDetail'}
@@ -37,7 +39,7 @@ paths:
       parameters:
         - {$ref: 'common.yaml#/components/parameters/page'}
         - {$ref: 'common.yaml#/components/parameters/size'}
-        - {$ref: 'common.yaml#/components/parameters/sort'}
+        - {name: sort, in: query, schema: {type: string}, description: "field,asc or field,desc (default createdAt,desc); sortable fields: createdAt, updatedAt, expiresAt, payableCents, orderNo, status"}
         - {name: status, in: query, schema: {$ref: '#/components/schemas/OrderStatus'}}
       responses:
         '200':
@@ -84,7 +86,7 @@ paths:
       parameters:
         - {$ref: 'common.yaml#/components/parameters/page'}
         - {$ref: 'common.yaml#/components/parameters/size'}
-        - {$ref: 'common.yaml#/components/parameters/sort'}
+        - {name: sort, in: query, schema: {type: string}, description: "field,asc or field,desc (default createdAt,desc); sortable fields: createdAt, updatedAt, expiresAt, payableCents, orderNo, status"}
         - {name: status, in: query, schema: {$ref: '#/components/schemas/OrderStatus'}}
         - {name: userId, in: query, schema: {type: string, format: uuid}}
         - {name: orderNo, in: query, schema: {type: string}}
@@ -124,7 +126,7 @@ paths:
       - {name: orderId, in: path, required: true, schema: {type: string, format: uuid}}
     post:
       operationId: refundOrder
-      summary: Full refund; allowed while the order is PAID, SHIPPED or COMPLETED
+      summary: Full refund; allowed while the order is PAID, SHIPPED or COMPLETED and has a paymentId
       requestBody:
         required: true
         content:

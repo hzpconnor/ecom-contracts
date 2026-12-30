@@ -2,7 +2,10 @@ openapi: 3.1.0
 info:
   title: ecom common
   version: 1.0.0
-  description: Shared parameters, responses and schemas referenced by every service document.
+  description: |
+    Shared parameters, responses and schemas referenced by every service document.
+    A property whose value is null is omitted from a response instead of being sent as null, so a
+    property documented as nullable is absent when it is not set.
 components:
   responses:
     Problem:
@@ -24,7 +27,7 @@ components:
       name: sort
       in: query
       schema: {type: string}
-      description: field,asc or field,desc
+      description: field,asc or field,desc; an operation that declares sort lists its sortable fields
     idempotencyKey:
       name: Idempotency-Key
       in: header

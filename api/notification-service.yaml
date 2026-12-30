@@ -4,7 +4,8 @@ info:
   version: 1.0.0
   description: |
     In-app notifications plus simulated email and SMS delivery logs, produced from domain events.
-    Error codes: VALIDATION_ERROR (400), UNAUTHORIZED (401), FORBIDDEN (403), NOTIFICATION_NOT_FOUND (404).
+    Error codes: VALIDATION_ERROR (400), MALFORMED_REQUEST (400), UNAUTHORIZED (401), FORBIDDEN (403),
+    NOTIFICATION_NOT_FOUND (404), NOT_FOUND (404), INTERNAL_ERROR (500).
 servers:
   - url: http://notification-service.ecom-app.svc.cluster.local:8080
 security:

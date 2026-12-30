@@ -29,7 +29,7 @@ Rules:
 | sku | `33333333-3333-4333-8333-333333333305` | product `...2203`, skuCode `TEE-L-WHT`, specs {"尺码":"L","颜色":"白色"}, ACTIVE |
 
 Products carry a short Chinese description and no images; the storefront shows a placeholder when
-`mainImageUrl` is null.
+`mainImageUrl` is absent (a property whose value is null is omitted from a response).
 
 ## Prices (pricing-service)
 

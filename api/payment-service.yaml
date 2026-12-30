@@ -7,9 +7,11 @@ info:
     (GET /internal/v1/orders/{orderId}); the customer then drives the outcome through the simulate
     endpoint, which acts as the payment gateway callback. Refunds are triggered by the
     order.refund-requested event, never by a direct HTTP call.
-    Error codes: VALIDATION_ERROR (400), UNAUTHORIZED (401), FORBIDDEN (403), PAYMENT_NOT_FOUND (404),
-    ORDER_NOT_PAYABLE (409), PAYMENT_AMOUNT_MISMATCH (409), PAYMENT_NOT_PENDING (409),
-    PAYMENT_EXPIRED (409), DOWNSTREAM_UNAVAILABLE (503).
+    Error codes: VALIDATION_ERROR (400), MALFORMED_REQUEST (400), UNAUTHORIZED (401), FORBIDDEN (403),
+    PAYMENT_NOT_FOUND (404), NOT_FOUND (404), ORDER_NOT_PAYABLE (409), PAYMENT_AMOUNT_MISMATCH (409),
+    PAYMENT_NOT_PENDING (409), PAYMENT_EXPIRED (409), DOWNSTREAM_UNAVAILABLE (503),
+    INTERNAL_ERROR (500). A problem answer of order-service keeps its own status and code, for example
+    ORDER_NOT_FOUND (404).
 servers:
   - url: http://payment-service.ecom-app.svc.cluster.local:8080
 security:
@@ -40,6 +42,7 @@ paths:
       - {name: paymentId, in: path, required: true, schema: {type: string, format: uuid}}
     get:
       operationId: getPayment
+      summary: The caller's own payment; a payment of another user answers 404 PAYMENT_NOT_FOUND. An administrator may read any payment.
       responses:
         '200':
           description: OK
@@ -54,7 +57,7 @@ paths:
       operationId: listPaymentsByOrder
       responses:
         '200':
-          description: All attempts for the order, newest first
+          description: The caller's own attempts for the order, newest first; an administrator sees every attempt and an order of another user answers an empty array
           content:
             application/json:
               schema:
@@ -66,7 +69,7 @@ paths:
       - {name: paymentId, in: path, required: true, schema: {type: string, format: uuid}}
     post:
       operationId: simulatePayment
-      summary: Simulated cashier outcome; only PENDING payments can be simulated
+      summary: Simulated cashier outcome; only PENDING payments can be simulated. A payment of another user answers 404 PAYMENT_NOT_FOUND; an administrator may simulate any payment.
       requestBody:
         required: true
         content:
@@ -131,7 +134,7 @@ components:
         status: {type: string, enum: [PENDING, SUCCEEDED, FAILED, EXPIRED]}
         attemptNo: {type: integer, minimum: 1}
         cashierPath: {type: string, example: /pay/6f1c2b3a-4d5e-6f70-8192-a3b4c5d6e7f8, description: storefront route of the simulated cashier}
-        expiresAt: {type: string, format: date-time}
+        expiresAt: {type: string, format: date-time, description: 15 minutes after createdAt}
         completedAt: {type: string, format: date-time, nullable: true}
         createdAt: {type: string, format: date-time}
     PaymentPage:

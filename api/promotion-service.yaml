@@ -7,10 +7,17 @@ info:
     Calculation rules: at most one promotion applies (largest discount); a coupon stacks on top;
     the total discount never exceeds the subtotal; line discounts are proportional and the last
     line absorbs the rounding remainder.
-    Error codes: VALIDATION_ERROR (400), UNAUTHORIZED (401), FORBIDDEN (403), PROMOTION_NOT_FOUND (404),
-    COUPON_NOT_FOUND (404), COUPON_TEMPLATE_NOT_FOUND (404), COUPON_EXPIRED (409),
+    A promotion or coupon template is rejected with 400 VALIDATION_ERROR when endAt is not after
+    startAt, when the discount field of its type is missing (discountCents for FULL_REDUCTION and
+    FIXED_OFF, discountPercent for PERCENT_OFF) or when scopeType is CATEGORY without scopeCategoryId.
+    A released coupon is AVAILABLE again in the same transaction, so RELEASED is never returned, and
+    EXPIRED is never written.
+    Error codes: VALIDATION_ERROR (400), MALFORMED_REQUEST (400), UNAUTHORIZED (401), FORBIDDEN (403),
+    PROMOTION_NOT_FOUND (404), COUPON_NOT_FOUND (404), COUPON_TEMPLATE_NOT_FOUND (404), NOT_FOUND (404),
+    METHOD_NOT_ALLOWED (405), UNSUPPORTED_MEDIA_TYPE (415), COUPON_EXPIRED (409),
     COUPON_NOT_CLAIMABLE (409), COUPON_ALREADY_CLAIMED (409), COUPON_LIMIT_REACHED (409),
-    COUPON_NOT_APPLICABLE (409), COUPON_RESERVED_BY_OTHER_ORDER (409), DUPLICATE_COUPON_CODE (409).
+    COUPON_NOT_APPLICABLE (409), COUPON_RESERVED_BY_OTHER_ORDER (409), DUPLICATE_COUPON_CODE (409),
+    INTERNAL_ERROR (500).
 servers:
   - url: http://promotion-service.ecom-app.svc.cluster.local:8080
 security:
@@ -57,6 +64,7 @@ paths:
       parameters:
         - {$ref: 'common.yaml#/components/parameters/page'}
         - {$ref: 'common.yaml#/components/parameters/size'}
+        - {name: sort, in: query, schema: {type: string}, description: "field,asc or field,desc; sortable fields: code, status, claimedAt, reservedAt, usedAt"}
         - {name: status, in: query, schema: {type: string, enum: [AVAILABLE, RESERVED, REDEEMED, RELEASED, EXPIRED]}}
       responses:
         '200':
@@ -99,6 +107,7 @@ paths:
       parameters:
         - {$ref: 'common.yaml#/components/parameters/page'}
         - {$ref: 'common.yaml#/components/parameters/size'}
+        - {name: sort, in: query, schema: {type: string}, description: "field,asc or field,desc (default createdAt,desc); sortable fields: name, type, status, priority, startAt, endAt, createdAt, updatedAt"}
         - {name: status, in: query, schema: {type: string, enum: [ACTIVE, INACTIVE]}}
       responses:
         '200':
@@ -149,6 +158,7 @@ paths:
       parameters:
         - {$ref: 'common.yaml#/components/parameters/page'}
         - {$ref: 'common.yaml#/components/parameters/size'}
+        - {name: sort, in: query, schema: {type: string}, description: "field,asc or field,desc (default createdAt,desc); sortable fields: code, name, type, status, claimedCount, totalQuantity, startAt, endAt, createdAt, updatedAt"}
         - {name: status, in: query, schema: {type: string, enum: [ACTIVE, INACTIVE]}}
       responses:
         '200':
@@ -194,6 +204,7 @@ paths:
       parameters:
         - {$ref: 'common.yaml#/components/parameters/page'}
         - {$ref: 'common.yaml#/components/parameters/size'}
+        - {name: sort, in: query, schema: {type: string}, description: "field,asc or field,desc; sortable fields: code, status, claimedAt, reservedAt, usedAt"}
         - {name: userId, in: query, schema: {type: string, format: uuid}}
         - {name: status, in: query, schema: {type: string, enum: [AVAILABLE, RESERVED, REDEEMED, RELEASED, EXPIRED]}}
         - {name: code, in: query, schema: {type: string}}
@@ -353,7 +364,7 @@ components:
         claimedAt: {type: string, format: date-time}
         reservedAt: {type: string, format: date-time, nullable: true}
         usedAt: {type: string, format: date-time, nullable: true}
-        expiresAt: {type: string, format: date-time}
+        expiresAt: {type: string, format: date-time, description: endAt of the coupon template}
     UserCouponPage:
       allOf:
         - {$ref: 'common.yaml#/components/schemas/PageMeta'}

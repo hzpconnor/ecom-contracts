@@ -5,8 +5,13 @@ info:
   description: |
     Shopping cart stored in Redis database 0 under ecom:cart:{userId}. Limits: 50 distinct SKUs,
     99 units per SKU. Prices and stock are never stored here; the BFF enriches the cart.
-    Error codes: VALIDATION_ERROR (400), INVALID_QUANTITY (400), UNAUTHORIZED (401),
-    CART_ITEM_NOT_FOUND (404), CART_LIMIT_EXCEEDED (409).
+    A mutation is a read-modify-write of the whole hash, so two concurrent mutations of one user can
+    lose one update.
+    Error codes: VALIDATION_ERROR (400), MALFORMED_REQUEST (400), INVALID_QUANTITY (400),
+    UNAUTHORIZED (401), CART_ITEM_NOT_FOUND (404), NOT_FOUND (404), CART_LIMIT_EXCEEDED (409),
+    INTERNAL_ERROR (500).
+    INVALID_QUANTITY is answered when the accumulated quantity of a SKU would exceed 99; a single
+    request above 99 units fails bean validation with VALIDATION_ERROR.
 servers:
   - url: http://cart-service.ecom-app.svc.cluster.local:8080
 security:

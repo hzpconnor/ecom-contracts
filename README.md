@@ -9,7 +9,7 @@ in `CHANGELOG.md` and a note to the other teams.
 | Repo | Team | Contents |
 | --- | --- | --- |
 | ecom-contracts | architecture | this repo: conventions, topology, domain, events, OpenAPI specs |
-| ecom-platform | platform | parent POM, ecom-commons, gateway, service template, cluster manifests, Keycloak / DB / Kafka bootstrap, smoke tests |
+| ecom-platform | platform | parent POM, ecom-commons, gateway, service template, cluster manifests, Keycloak / DB / Kafka bootstrap |
 | ecom-catalog | catalog and user | user-service, product-service, pricing-service, promotion-service |
 | ecom-trade | trade | cart-service, order-service, inventory-service, payment-service |
 | ecom-fulfillment | fulfillment | shipping-service, notification-service |
