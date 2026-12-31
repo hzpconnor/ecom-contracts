@@ -261,7 +261,7 @@ components:
         currency: {type: string}
     InternalOrder:
       type: object
-      required: [orderId, orderNo, userId, status, payableCents, currency, items]
+      required: [orderId, orderNo, userId, status, payableCents, currency, expiresAt, items]
       properties:
         orderId: {type: string, format: uuid}
         orderNo: {type: string}
@@ -269,6 +269,7 @@ components:
         status: {$ref: '#/components/schemas/OrderStatus'}
         payableCents: {type: integer, format: int64}
         currency: {type: string}
+        expiresAt: {type: string, format: date-time, description: end of the payment window of the order; a payment never outlives it}
         paymentId: {type: string, format: uuid, nullable: true}
         items:
           type: array

@@ -4,8 +4,11 @@ info:
   version: 1.0.0
   description: |
     Simulated payments. Creating a payment verifies the order through order-service
-    (GET /internal/v1/orders/{orderId}); the customer then drives the outcome through the simulate
-    endpoint, which acts as the payment gateway callback. Refunds are triggered by the
+    (GET /internal/v1/orders/{orderId}) and clamps the payment to the expiresAt of the order; the
+    customer then drives the outcome through the simulate endpoint, which acts as the payment gateway
+    callback. A SUCCESS outcome verifies the order again: when the order is no longer AWAITING_PAYMENT
+    or has passed its expiresAt, the attempt ends as FAILED (payment.failed with reason
+    ORDER_NOT_PAYABLE) and the call answers 409 ORDER_NOT_PAYABLE. Refunds are triggered by the
     order.refund-requested event, never by a direct HTTP call.
     Error codes: VALIDATION_ERROR (400), MALFORMED_REQUEST (400), UNAUTHORIZED (401), FORBIDDEN (403),
     PAYMENT_NOT_FOUND (404), NOT_FOUND (404), ORDER_NOT_PAYABLE (409), PAYMENT_AMOUNT_MISMATCH (409),
@@ -20,7 +23,7 @@ paths:
   /api/v1/payments:
     post:
       operationId: createPayment
-      summary: Idempotent while a PENDING payment exists for the order; otherwise a new attempt is created
+      summary: Idempotent while a PENDING payment exists for the order; otherwise a new attempt is created. The order must be AWAITING_PAYMENT and must not have passed its expiresAt (409 ORDER_NOT_PAYABLE)
       requestBody:
         required: true
         content:
@@ -69,7 +72,7 @@ paths:
       - {name: paymentId, in: path, required: true, schema: {type: string, format: uuid}}
     post:
       operationId: simulatePayment
-      summary: Simulated cashier outcome; only PENDING payments can be simulated. A payment of another user answers 404 PAYMENT_NOT_FOUND; an administrator may simulate any payment.
+      summary: Simulated cashier outcome; only PENDING payments can be simulated. SUCCESS verifies the order through order-service first and answers 409 ORDER_NOT_PAYABLE when the order is no longer payable. A payment of another user answers 404 PAYMENT_NOT_FOUND; an administrator may simulate any payment.
       requestBody:
         required: true
         content:
@@ -134,7 +137,7 @@ components:
         status: {type: string, enum: [PENDING, SUCCEEDED, FAILED, EXPIRED]}
         attemptNo: {type: integer, minimum: 1}
         cashierPath: {type: string, example: /pay/6f1c2b3a-4d5e-6f70-8192-a3b4c5d6e7f8, description: storefront route of the simulated cashier}
-        expiresAt: {type: string, format: date-time, description: 15 minutes after createdAt}
+        expiresAt: {type: string, format: date-time, description: 15 minutes after createdAt (ecom.payment.ttl), clamped to the expiresAt of the order}
         completedAt: {type: string, format: date-time, nullable: true}
         createdAt: {type: string, format: date-time}
     PaymentPage:

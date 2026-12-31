@@ -32,7 +32,7 @@ Every Kafka message is a JSON object:
 | order.awaiting-payment | ecom.order.events | order-service | notification-service | inventory reserved |
 | order.paid | ecom.order.events | order-service | inventory-service, promotion-service, shipping-service | payment succeeded |
 | order.cancelled | ecom.order.events | order-service | inventory-service, promotion-service, notification-service | cancel, expiry or reservation failure |
-| order.refund-requested | ecom.order.events | order-service | payment-service | admin refund |
+| order.refund-requested | ecom.order.events | order-service | payment-service | admin refund, or a payment that succeeded after the order was cancelled |
 | order.refunded | ecom.order.events | order-service | inventory-service, shipping-service, notification-service | payment refunded |
 | order.completed | ecom.order.events | order-service | notification-service | shipment delivered |
 | inventory.reserved | ecom.inventory.events | inventory-service | order-service | all lines reserved |
@@ -42,7 +42,7 @@ Every Kafka message is a JSON object:
 | inventory.restocked | ecom.inventory.events | inventory-service | none | refund restock |
 | payment.created | ecom.payment.events | payment-service | none | payment created |
 | payment.succeeded | ecom.payment.events | payment-service | order-service, notification-service | simulated success |
-| payment.failed | ecom.payment.events | payment-service | notification-service | simulated failure |
+| payment.failed | ecom.payment.events | payment-service | notification-service | simulated failure, or an order that is no longer payable |
 | payment.expired | ecom.payment.events | payment-service | none | timeout |
 | payment.refunded | ecom.payment.events | payment-service | order-service | refund completed |
 | shipment.created | ecom.shipment.events | shipping-service | none (acknowledged by notification-service, see the note below) | shipment prepared |

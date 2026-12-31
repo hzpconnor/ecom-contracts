@@ -69,10 +69,13 @@ PAID --shipment.dispatched--> SHIPPED --shipment.delivered--> COMPLETED
 PENDING --inventory.reservation-failed--> CANCELLED
 PENDING | AWAITING_PAYMENT --customer cancel or expiry--> CANCELLED
 PAID | SHIPPED | COMPLETED --admin refund--> REFUNDING --payment.refunded--> REFUNDED
+CANCELLED --payment.succeeded (late payment)--> REFUNDING --payment.refunded--> REFUNDED
 ```
 
 No other transition is allowed. An event that does not match the current status is ignored and logged,
-and so is a `payment.succeeded` whose `amountCents` differs from `payableCents`.
+and so is a `payment.succeeded` whose `amountCents` differs from `payableCents`. The one exception is a
+`payment.succeeded` for a `CANCELLED` order: the money was taken, so the order moves to `REFUNDING` and
+requests the refund of that payment.
 
 ### Payment
 
@@ -113,20 +116,20 @@ with 409 `COUPON_EXPIRED` by the calculation and by reserve.
 - order-service consumes `inventory.reserved`: PENDING -> AWAITING_PAYMENT, emit `order.awaiting-payment`.
 - order-service consumes `inventory.reservation-failed`: -> CANCELLED, emit `order.cancelled`.
 - cart-service consumes `order.created`: remove the ordered SKUs from the cart.
-- shop-bff `POST /api/shop/orders/{orderId}/pay` calls `payment-service POST /api/v1/payments`, which verifies the order through `GET /internal/v1/orders/{orderId}`.
-- payment-service `POST /api/v1/payments/{paymentId}/simulate` with `SUCCESS` emits `payment.succeeded`.
-- order-service consumes `payment.succeeded`: AWAITING_PAYMENT -> PAID, emit `order.paid`.
+- shop-bff `POST /api/shop/orders/{orderId}/pay` calls `payment-service POST /api/v1/payments`, which verifies the order through `GET /internal/v1/orders/{orderId}` and never lets the payment outlive the `expiresAt` of the order.
+- payment-service `POST /api/v1/payments/{paymentId}/simulate` with `SUCCESS` verifies the order again and only then emits `payment.succeeded`; when the order is no longer `AWAITING_PAYMENT` or has passed its `expiresAt`, the attempt ends as `FAILED` with 409 `ORDER_NOT_PAYABLE` and no `payment.succeeded` is emitted.
+- order-service consumes `payment.succeeded`: AWAITING_PAYMENT -> PAID, emit `order.paid`. A `payment.succeeded` for a `CANCELLED` order (the cancel and the success crossed) moves it to `REFUNDING` and emits `order.refund-requested`.
 - inventory-service consumes `order.paid`: reservations RESERVED -> COMMITTED.
 - promotion-service consumes `order.paid`: reserved coupons -> REDEEMED.
 - shipping-service consumes `order.paid`: create a PREPARING shipment, emit `shipment.created`.
 - Admin dispatch (`POST /api/v1/admin/shipments/{id}/dispatch`) emits `shipment.dispatched`; order-service moves to SHIPPED. Admin delivery emits `shipment.delivered`; order-service moves to COMPLETED.
 - notification-service consumes order, inventory, payment, shipment, promotion and user events and writes in-app notifications plus simulated email and SMS delivery logs; only the event types listed in `events.md` produce a notification.
-- Timers: order-service cancels unpaid orders after `expiresAt` (30 minutes after creation) and emits `order.cancelled`; payment-service expires a pending payment 15 minutes after its creation (`ecom.payment.ttl`, not derived from the order) and emits `payment.expired`; promotion-service releases coupon reservations older than 30 minutes.
+- Timers: order-service cancels unpaid orders after `expiresAt` (30 minutes after creation) and emits `order.cancelled`; payment-service expires a pending payment at `min(createdAt + ecom.payment.ttl, expiresAt of the order)` and emits `payment.expired`; promotion-service releases coupon reservations older than 30 minutes.
 
 ### Refund
 
 1. Admin calls `POST /api/v1/admin/orders/{orderId}/refund`.
-2. order-service moves the order to REFUNDING and emits `order.refund-requested`.
+2. order-service moves the order to REFUNDING and emits `order.refund-requested`. The same step runs when a `payment.succeeded` reaches order-service for a `CANCELLED` order (reason `PAYMENT_AFTER_CANCEL`).
 3. payment-service consumes it, creates a refund for the amount of the payment (always `SUCCEEDED`; it logs a warning when the amount of the event differs) and emits `payment.refunded`.
 4. order-service consumes `payment.refunded`: REFUNDING -> REFUNDED, emit `order.refunded`.
 5. inventory-service adds the committed quantities back to the available stock (the reservations stay COMMITTED) and emits `inventory.restocked`, shipping-service cancels an undelivered shipment, notification-service informs the customer.
@@ -141,7 +144,9 @@ with 409 `COUPON_EXPIRED` by the calculation and by reserve.
   its own lines for its threshold and its discount amount.
 - Inventory is reserved for the whole order or not at all.
 - One pending payment per order at a time. A failed or expired attempt does not change the order
-  status; the customer may retry until the order `expiresAt`.
+  status; the customer may retry until the order `expiresAt`. A payment can only succeed while the
+  order is `AWAITING_PAYMENT` and before its `expiresAt`: `simulate` verifies both before it emits
+  `payment.succeeded`.
 - Cancellation is only possible before payment. After payment only a full refund is possible.
 - A customer only sees own orders: an order of another user is reported as 404 `ORDER_NOT_FOUND`, for
   reading as well as for cancelling.
@@ -161,7 +166,7 @@ with 409 `COUPON_EXPIRED` by the calculation and by reserve.
 | order-service | inventory-service | `POST /api/v1/inventory/skus:batch` | stock pre-check |
 | order-service | user-service | `GET /internal/v1/users/{userId}/addresses/{addressId}` | address snapshot |
 | order-service | promotion-service | `POST /api/v1/promotions/calculate`, `/coupons/reserve`, `/coupons/release` | totals and coupon |
-| payment-service | order-service | `GET /internal/v1/orders/{orderId}` | verify status, amount and owner |
+| payment-service | order-service | `GET /internal/v1/orders/{orderId}` | verify status, amount, owner and expiresAt, before a payment is created and before it succeeds |
 | notification-service | user-service | `GET /internal/v1/users/{userId}` | contact details |
 | user-service | Keycloak | admin REST API | create user, assign role |
 | shop-bff | all services | `/api/v1/**` | aggregation for the storefront |
